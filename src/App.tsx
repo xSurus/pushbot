@@ -73,8 +73,13 @@ export const App: React.FC = () => {
   const [basinProgress, setBasinProgress] = useState<BasinSweepProgress | null>(null);
   const [basinResult, setBasinResult] = useState<BasinSweepResult | null>(null);
 
+  const isCaptureMode =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('capture') === '1';
+
   const basinRunningRef = useRef(false);
   basinRunningRef.current = basinRunning;
+  const capturePausedRef = useRef(false);
   const stepPromiseRef = useRef<Promise<void> | null>(null);
 
   const cubeTargetRef = useRef(cubeTarget);
@@ -246,6 +251,15 @@ export const App: React.FC = () => {
         setSnapshot(initialSnap);
         setParams(initialSnap.params);
         stage.updateFromSnapshot(initialSnap, 0.016);
+        if (isCaptureMode) {
+          (window as unknown as Record<string, unknown>).__pushbot = {
+            engine,
+            stage,
+            setPaused: (paused: boolean) => {
+              capturePausedRef.current = paused;
+            },
+          };
+        }
         setLoading(false);
 
         let lastTime = performance.now();
@@ -255,6 +269,8 @@ export const App: React.FC = () => {
         const loop = (now: number) => {
           if (cancelled) return;
           rafId = requestAnimationFrame(loop);
+
+          if (capturePausedRef.current) return;
 
           const dtSec = Math.min((now - lastTime) / 1000, 0.05);
           lastTime = now;
@@ -321,12 +337,15 @@ export const App: React.FC = () => {
     return () => {
       cancelled = true;
       cancelAnimationFrame(rafId);
+      if (isCaptureMode) {
+        delete (window as unknown as Record<string, unknown>).__pushbot;
+      }
       stage.dispose();
       engine.dispose();
       stageRef.current = null;
       engineRef.current = null;
     };
-  }, [handleShoveRelease]);
+  }, [handleShoveRelease, isCaptureMode]);
 
   // Global keyboard shortcuts (Space throw, R reset, P pause, X x-ray, W/A/S/D walk)
   useEffect(() => {
@@ -399,105 +418,106 @@ export const App: React.FC = () => {
     <div className="pushbot-app">
       <div ref={canvasHostRef} className={stageHostClass} />
 
-      <HeaderHud
-        snapshot={snapshot}
-        onOpenThesisContext={() => setThesisOpen(true)}
-      />
+      {!isCaptureMode && (
+        <>
+          <HeaderHud
+            snapshot={snapshot}
+            onOpenThesisContext={() => setThesisOpen(true)}
+          />
 
-      {/* Counterfactual Ghost Twin live comparison pill */}
-      {ghostActive && ghost && snapshot && (
-        <div className="ghost-compare-pill" role="status">
-          <span className="ghost-compare-side">
-            <span className={`compare-dot ${snapshot.hasFallen ? 'fallen' : 'nominal'}`} />
-            <span className="tabular">
-              Nominal:{' '}
-              {snapshot.hasFallen
-                ? `Fallen (${(snapshot.fallTiltDeg ?? snapshot.torsoTiltDeg).toFixed(0)}\u00b0)`
-                : isWalking
-                  ? 'Stepping \u00b7 Upright'
-                  : 'Balancing \u00b7 Upright'}
-            </span>
-          </span>
+          {/* Counterfactual Ghost Twin live comparison pill */}
+          {ghostActive && ghost && snapshot && (
+            <div className="ghost-compare-pill" role="status">
+              <span className="ghost-compare-side">
+                <span className={`compare-dot ${snapshot.hasFallen ? 'fallen' : 'nominal'}`} />
+                <span className="tabular">
+                  Nominal:{' '}
+                  {snapshot.hasFallen
+                    ? `Fallen (${(snapshot.fallTiltDeg ?? snapshot.torsoTiltDeg).toFixed(0)}\u00b0)`
+                    : isWalking
+                      ? 'Stepping \u00b7 Upright'
+                      : 'Balancing \u00b7 Upright'}
+                </span>
+              </span>
 
-          <span className="compare-vs">vs</span>
+              <span className="compare-vs">vs</span>
 
-          <span className="ghost-compare-side">
-            <span className={`compare-dot ${ghost.hasFallen ? 'fallen' : 'ghost'}`} />
-            <span className="tabular">
-              Ghost ({ghost.isCustomPolicy ? ghost.policyLabel : ghost.label}):{' '}
-              {ghost.hasFallen
-                ? ghostFallElapsedSec !== null
-                  ? `Fallen at ${ghostFallElapsedSec.toFixed(2)} s`
-                  : 'Fallen'
-                : `Upright (${ghost.torsoTiltDeg.toFixed(0)}\u00b0)`}
-            </span>
-          </span>
+              <span className="ghost-compare-side">
+                <span className={`compare-dot ${ghost.hasFallen ? 'fallen' : 'ghost'}`} />
+                <span className="tabular">
+                  Ghost ({ghost.isCustomPolicy ? ghost.policyLabel : ghost.label}):{' '}
+                  {ghost.hasFallen
+                    ? ghostFallElapsedSec !== null
+                      ? `Fallen at ${ghostFallElapsedSec.toFixed(2)} s`
+                      : 'Fallen'
+                    : `Upright (${ghost.torsoTiltDeg.toFixed(0)}\u00b0)`}
+                </span>
+              </span>
 
-          {(snapshot.hasFallen || ghost.hasFallen) && (
-            <button type="button" className="pill-reset-btn" onClick={handleReset}>
-              Reset (R)
-            </button>
+              {(snapshot.hasFallen || ghost.hasFallen) && (
+                <button type="button" className="pill-reset-btn" onClick={handleReset}>
+                  Reset (R)
+                </button>
+              )}
+            </div>
           )}
-        </div>
+
+          {/* Standard fallen banner when Ghost Twin is not active */}
+          {!ghostActive && snapshot?.hasFallen && (
+            <div className="fallen-banner" role="status">
+              <span className="fallen-banner-dot" />
+              <span className="tabular">
+                Robot fell &middot; {(snapshot.fallTiltDeg ?? snapshot.torsoTiltDeg).toFixed(1)}&deg; tilt
+              </span>
+              <button type="button" onClick={handleReset}>
+                Reset (R)
+              </button>
+            </div>
+          )}
+
+          {shovePreview.active && (
+            <div
+              className={`shove-badge ${shovePreview.forceMagnitudeN >= 220 ? 'high' : ''}`}
+              style={{ left: shovePreview.screenX, top: shovePreview.screenY }}
+            >
+              <span className="shove-force tabular">
+                {shovePreview.impulseNs >= 10
+                  ? `${Math.round(shovePreview.impulseNs)} N\u00b7s`
+                  : `${shovePreview.impulseNs.toFixed(1)} N\u00b7s`}
+              </span>
+              <span className="shove-sep">&middot;</span>
+              <span className="shove-part">{shovePreview.bodyLabel}</span>
+            </div>
+          )}
+
+          <ControlDock
+            snapshot={snapshot}
+            params={params}
+            cubeTarget={cubeTarget}
+            xrayEnabled={xrayEnabled}
+            basinRunning={basinRunning}
+            onParamsChange={handleParamsChange}
+            onVelocityCommandChange={handleVelocityCommandChange}
+            onToggleXray={handleToggleXray}
+            onCubeTargetChange={setCubeTarget}
+            onThrowCube={handleThrowCube}
+            onReset={handleReset}
+            onTogglePause={handleTogglePause}
+            onRunBasinSweep={handleRunBasinSweep}
+          />
+
+          <div className="hint-text">
+            Drag any body part to shove &middot; Space throw block &middot; W/A/S/D walk &middot; X force x-ray &middot; R reset
+          </div>
+        </>
       )}
-
-      {/* Standard fallen banner when Ghost Twin is not active */}
-      {!ghostActive && snapshot?.hasFallen && (
-        <div className="fallen-banner" role="status">
-          <span className="fallen-banner-dot" />
-          <span className="tabular">
-            Robot fell &middot; {(snapshot.fallTiltDeg ?? snapshot.torsoTiltDeg).toFixed(1)}&deg; tilt
-          </span>
-          <button type="button" onClick={handleReset}>
-            Reset (R)
-          </button>
-        </div>
-      )}
-
-      {shovePreview.active && (
-        <div
-          className={`shove-badge ${shovePreview.forceMagnitudeN >= 220 ? 'high' : ''}`}
-          style={{ left: shovePreview.screenX, top: shovePreview.screenY }}
-        >
-          <span className="shove-force tabular">
-            {shovePreview.impulseNs >= 10
-              ? `${Math.round(shovePreview.impulseNs)} N\u00b7s`
-              : `${shovePreview.impulseNs.toFixed(1)} N\u00b7s`}
-          </span>
-          <span className="shove-sep">&middot;</span>
-          <span className="shove-part">{shovePreview.bodyLabel}</span>
-        </div>
-      )}
-
-      <ControlDock
-        snapshot={snapshot}
-        params={params}
-        cubeTarget={cubeTarget}
-        xrayEnabled={xrayEnabled}
-        basinRunning={basinRunning}
-        onParamsChange={handleParamsChange}
-        onVelocityCommandChange={handleVelocityCommandChange}
-        onToggleXray={handleToggleXray}
-        onCubeTargetChange={setCubeTarget}
-        onThrowCube={handleThrowCube}
-        onReset={handleReset}
-        onTogglePause={handleTogglePause}
-        onRunBasinSweep={handleRunBasinSweep}
-      />
-
-      <div className="hint-text">
-        Drag any body part to shove &middot; Space throw block &middot; W/A/S/D walk &middot; X force x-ray &middot; R reset
-      </div>
 
       <BasinSweepModal
         open={basinOpen}
         running={basinRunning}
         progress={basinProgress}
         result={basinResult}
-        staticRender={
-          typeof window !== 'undefined' &&
-          new URLSearchParams(window.location.search).get('capture') === '1'
-        }
+        staticRender={isCaptureMode}
         onClose={() => setBasinOpen(false)}
         onRerun={handleRunBasinSweep}
       />

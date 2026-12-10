@@ -186,6 +186,7 @@ export class PushBotStage {
   private isHoveringTorso = false;
 
   private latestTorsoPos = new THREE.Vector3(0, 0.78, 0);
+  private cameraLocked = false;
   private resizeObserver: ResizeObserver;
   private disposed = false;
 
@@ -848,9 +849,11 @@ export class PushBotStage {
     this.keyLight.target.position.set(tx, 0, tz);
     this.keyLight.position.set(tx + 3.8, 6.8, tz + 4.2);
 
-    const targetLerp = Math.min(1, dtSec * 3.5);
-    this.controls.target.x = THREE.MathUtils.lerp(this.controls.target.x, tx, targetLerp);
-    this.controls.target.z = THREE.MathUtils.lerp(this.controls.target.z, tz, targetLerp);
+    if (!this.cameraLocked) {
+      const targetLerp = Math.min(1, dtSec * 3.5);
+      this.controls.target.x = THREE.MathUtils.lerp(this.controls.target.x, tx, targetLerp);
+      this.controls.target.z = THREE.MathUtils.lerp(this.controls.target.z, tz, targetLerp);
+    }
 
     // 4. Update 3D floor telemetry (Support polygon, CoM, Capture Point)
     this.updateFloorTelemetry(snapshot.capturePoint, snapshot.hasFallen);
@@ -900,8 +903,28 @@ export class PushBotStage {
     // 7. Update expanding shockwaves
     this.updateShockwaves(dtSec);
 
-    this.controls.update();
+    if (!this.cameraLocked) {
+      this.controls.update();
+    }
     this.renderer.render(this.scene, this.camera);
+  }
+
+  public setFixedCamera(pos: Vec3, target: Vec3): void {
+    this.cameraLocked = true;
+    this.controls.enableDamping = false;
+    this.controls.enabled = false;
+    this.camera.clearViewOffset();
+    this.camera.position.set(pos[0], pos[1], pos[2]);
+    this.controls.target.set(target[0], target[1], target[2]);
+    this.camera.lookAt(target[0], target[1], target[2]);
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld(true);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  public projectWorldPoint(pos: Vec3): Vec3 {
+    this.tmpVecA.set(pos[0], pos[1], pos[2]).project(this.camera);
+    return [this.tmpVecA.x, this.tmpVecA.y, this.tmpVecA.z];
   }
 
   private updateGrfArrow(rig: GrfArrowRig, grf: FootGrfTelemetry): void {
@@ -1429,7 +1452,7 @@ export class PushBotStage {
   }
 
   private applyStudioViewOffset(width: number, height: number): void {
-    if (width >= 960) {
+    if (!this.cameraLocked && width >= 960) {
       this.camera.setViewOffset(width, height, Math.round(width * 0.085), 0, width, height);
     } else {
       this.camera.clearViewOffset();

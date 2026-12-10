@@ -1008,7 +1008,11 @@ export class PushBotEngine implements IPushBotEngine {
     this.mj.mj_forward(this.model, world.data);
   }
 
-  throwCube(target: 'torso' | 'knees' = 'torso', speedMs: number = 6.8): void {
+  throwCube(
+    target: 'torso' | 'knees' = 'torso',
+    speedMs: number = 6.8,
+    spawnDist: number = 2.1
+  ): void {
     if (!this.initialized || this.projectileQposAdrs.length === 0) return;
 
     if (this.isGhostEnabled()) {
@@ -1026,7 +1030,6 @@ export class PushBotEngine implements IPushBotEngine {
     ];
 
     const azimuth = ((slot * 1.45 + 0.45) % (Math.PI * 2));
-    const spawnDist = 2.1;
     const targetZ = target === 'knees' ? 0.36 : Math.max(0.72, pelvisMj[2] + 0.08);
     const spawnMj: Vec3 = [
       pelvisMj[0] + Math.cos(azimuth) * spawnDist,
