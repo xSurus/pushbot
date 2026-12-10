@@ -7,6 +7,7 @@ interface BasinSweepModalProps {
   running: boolean;
   progress: BasinSweepProgress | null;
   result: BasinSweepResult | null;
+  staticRender?: boolean;
   onClose: () => void;
   onRerun: () => void;
 }
@@ -14,12 +15,20 @@ interface BasinSweepModalProps {
 const SIZE = 380;
 const CX = SIZE / 2;
 const CY = SIZE / 2;
-const MAX_R = 140;
+const MAX_R = 132;
+const ZERO_RING_R = 22;
+const RING_LABEL_ANGLE_DEG = 225;
 
 function polarToXY(angleDeg: number, radius: number): [number, number] {
   // 0 deg = +X Forward (top), 90 deg = +Z Right (right)
   const rad = ((angleDeg - 90) * Math.PI) / 180;
   return [CX + Math.cos(rad) * radius, CY + Math.sin(rad) * radius];
+}
+
+function impulseToRadius(impulseNs: number, maxImpulse: number): number {
+  if (impulseNs <= 0) return ZERO_RING_R;
+  const r = maxImpulse > 0 ? (impulseNs / maxImpulse) * MAX_R : ZERO_RING_R;
+  return Math.max(r, ZERO_RING_R);
 }
 
 function buildPolygonPoints(
@@ -28,8 +37,8 @@ function buildPolygonPoints(
 ): string {
   return angles
     .map((a) => {
-      const r = maxImpulse > 0 ? (a.maxSurvivedImpulseNs / maxImpulse) * MAX_R : 0;
-      const [x, y] = polarToXY(a.angleDeg, Math.max(r, 4));
+      const r = impulseToRadius(a.maxSurvivedImpulseNs, maxImpulse);
+      const [x, y] = polarToXY(a.angleDeg, r);
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     })
     .join(' ');
@@ -60,12 +69,19 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
   running,
   progress,
   result,
+  staticRender,
   onClose,
   onRerun,
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   if (!open) return null;
+
+  const isCaptureMode =
+    staticRender ??
+    (typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('capture') === '1');
+  const activeHoveredIdx = isCaptureMode ? null : hoveredIdx;
 
   const maxImpulse =
     result && result.impulsesNs.length > 0
@@ -74,9 +90,9 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
 
   const angleStep = result ? 360 / Math.max(result.numAngles, 1) : 15;
   const hoveredNominal =
-    result && hoveredIdx !== null ? result.nominalDeployment.angles[hoveredIdx] : null;
+    result && activeHoveredIdx !== null ? result.nominalDeployment.angles[activeHoveredIdx] : null;
   const hoveredPerturbed =
-    result && hoveredIdx !== null ? result.perturbedDeployment.angles[hoveredIdx] : null;
+    result && activeHoveredIdx !== null ? result.perturbedDeployment.angles[activeHoveredIdx] : null;
 
   const deltaPct =
     result && result.nominalDeployment.meanThresholdNs > 0
@@ -87,9 +103,9 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
       : 0;
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={isCaptureMode ? undefined : onClose}>
       <div
-        className="basin-modal"
+        className={`basin-modal${isCaptureMode ? ' is-static' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-label="Push survival map comparison"
@@ -102,14 +118,16 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
               Unitree G1 RL policy: nominal vs. perturbed conditions (16-direction x 5-impulse survival grid)
             </p>
           </div>
-          <button
-            type="button"
-            className="icon-close-btn"
-            onClick={onClose}
-            aria-label="Close modal"
-          >
-            <X size={15} />
-          </button>
+          {!isCaptureMode && (
+            <button
+              type="button"
+              className="icon-close-btn"
+              onClick={onClose}
+              aria-label="Close modal"
+            >
+              <X size={15} />
+            </button>
+          )}
         </div>
 
         {running && (
@@ -146,28 +164,63 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
                 aria-label="Push survival map plot"
               >
                 {/* Interactive hover sectors */}
-                {result.nominalDeployment.angles.map((nomAngle, idx) => {
-                  const halfStep = angleStep * 0.5;
-                  const a0 = nomAngle.angleDeg - halfStep;
-                  const a1 = nomAngle.angleDeg + halfStep;
-                  const isHovered = hoveredIdx === idx;
+                {!isCaptureMode &&
+                  result.nominalDeployment.angles.map((nomAngle, idx) => {
+                    const halfStep = angleStep * 0.5;
+                    const a0 = nomAngle.angleDeg - halfStep;
+                    const a1 = nomAngle.angleDeg + halfStep;
+                    const isHovered = activeHoveredIdx === idx;
 
+                    return (
+                      <path
+                        key={nomAngle.angleDeg}
+                        d={describeSectorArc(a0, a1, 0, MAX_R)}
+                        fill={isHovered ? 'rgba(15, 23, 42, 0.045)' : 'transparent'}
+                        onMouseEnter={() => setHoveredIdx(idx)}
+                        onMouseLeave={() => setHoveredIdx(null)}
+                        style={{ cursor: 'crosshair' }}
+                      />
+                    );
+                  })}
+
+                {/* Dashed inner ring for zero-threshold (<15 N·s) points */}
+                {(() => {
+                  const [lx, ly] = polarToXY(RING_LABEL_ANGLE_DEG, ZERO_RING_R - 4);
                   return (
-                    <path
-                      key={nomAngle.angleDeg}
-                      d={describeSectorArc(a0, a1, 0, MAX_R)}
-                      fill={isHovered ? 'rgba(15, 23, 42, 0.045)' : 'transparent'}
-                      onMouseEnter={() => setHoveredIdx(idx)}
-                      onMouseLeave={() => setHoveredIdx(null)}
-                      style={{ cursor: 'crosshair' }}
-                    />
+                    <g pointerEvents="none">
+                      <circle
+                        cx={CX}
+                        cy={CY}
+                        r={ZERO_RING_R}
+                        fill="none"
+                        stroke="rgba(15, 23, 42, 0.24)"
+                        strokeWidth="1"
+                        strokeDasharray="3 2.5"
+                      />
+                      <text
+                        x={lx}
+                        y={ly + 3.5}
+                        textAnchor="middle"
+                        fill="#475569"
+                        fontSize={isCaptureMode ? '11.5' : '9.5'}
+                        fontWeight={isCaptureMode ? '600' : '500'}
+                        fontFamily="IBM Plex Mono, monospace"
+                        paintOrder="stroke"
+                        stroke="#fafbfc"
+                        strokeWidth="3"
+                        strokeLinejoin="round"
+                      >
+                        &lt;15
+                      </text>
+                    </g>
                   );
-                })}
+                })()}
 
                 {/* Concentric impulse guide rings */}
                 {result.impulsesNs.map((imp) => {
                   const r = (imp / maxImpulse) * MAX_R;
-                  const [lx, ly] = polarToXY(45, r);
+                  const [lx, ly] = polarToXY(RING_LABEL_ANGLE_DEG, r);
+                  const showLabel = !isCaptureMode || imp === 25 || imp === 48;
                   return (
                     <g key={`ring-${imp}`} pointerEvents="none">
                       <circle
@@ -179,15 +232,23 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
                         strokeWidth="0.85"
                         strokeDasharray={imp === maxImpulse ? undefined : '2.5 2.5'}
                       />
-                      <text
-                        x={lx + 3}
-                        y={ly - 2}
-                        fill="#64748b"
-                        fontSize="9"
-                        fontFamily="IBM Plex Mono, monospace"
-                      >
-                        {imp}
-                      </text>
+                      {showLabel && (
+                        <text
+                          x={lx}
+                          y={ly + 3.5}
+                          textAnchor="middle"
+                          fill="#475569"
+                          fontSize={isCaptureMode ? '11.5' : '9.5'}
+                          fontWeight={isCaptureMode ? '600' : '500'}
+                          fontFamily="IBM Plex Mono, monospace"
+                          paintOrder="stroke"
+                          stroke="#fafbfc"
+                          strokeWidth="3"
+                          strokeLinejoin="round"
+                        >
+                          {imp}
+                        </text>
+                      )}
                     </g>
                   );
                 })}
@@ -231,40 +292,44 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
 
                 {/* Vertex markers */}
                 {result.nominalDeployment.angles.map((a, idx) => {
-                  const r = (a.maxSurvivedImpulseNs / maxImpulse) * MAX_R;
-                  const [x, y] = polarToXY(a.angleDeg, Math.max(r, 4));
+                  const isZero = a.maxSurvivedImpulseNs === 0;
+                  const r = impulseToRadius(a.maxSurvivedImpulseNs, maxImpulse);
+                  const [x, y] = polarToXY(a.angleDeg, r);
+                  const isHovered = !isCaptureMode && activeHoveredIdx === idx;
                   return (
                     <circle
                       key={`nom-pt-${a.angleDeg}`}
                       cx={x}
                       cy={y}
-                      r={hoveredIdx === idx ? 4 : 2.3}
-                      fill="#2563eb"
-                      stroke="#ffffff"
-                      strokeWidth="0.9"
+                      r={isZero ? (isHovered ? 4.4 : 3.4) : isHovered ? 4 : isCaptureMode ? 2.8 : 2.4}
+                      fill={isZero ? '#ffffff' : '#2563eb'}
+                      stroke={isZero ? '#2563eb' : '#ffffff'}
+                      strokeWidth={isZero ? 2 : 0.9}
                       pointerEvents="none"
                     />
                   );
                 })}
                 {result.perturbedDeployment.angles.map((a, idx) => {
-                  const r = (a.maxSurvivedImpulseNs / maxImpulse) * MAX_R;
-                  const [x, y] = polarToXY(a.angleDeg, Math.max(r, 4));
+                  const isZero = a.maxSurvivedImpulseNs === 0;
+                  const r = impulseToRadius(a.maxSurvivedImpulseNs, maxImpulse);
+                  const [x, y] = polarToXY(a.angleDeg, r);
+                  const isHovered = !isCaptureMode && activeHoveredIdx === idx;
                   return (
                     <circle
                       key={`pert-pt-${a.angleDeg}`}
                       cx={x}
                       cy={y}
-                      r={hoveredIdx === idx ? 4 : 2.3}
-                      fill="#c85a17"
-                      stroke="#ffffff"
-                      strokeWidth="0.9"
+                      r={isZero ? (isHovered ? 4.4 : 3.4) : isHovered ? 4 : isCaptureMode ? 2.8 : 2.4}
+                      fill={isZero ? '#ffffff' : '#c85a17'}
+                      stroke={isZero ? '#c85a17' : '#ffffff'}
+                      strokeWidth={isZero ? 2 : 0.9}
                       pointerEvents="none"
                     />
                   );
                 })}
 
                 {/* Hover ray */}
-                {hoveredNominal && (
+                {!isCaptureMode && hoveredNominal && (
                   <line
                     x1={CX}
                     y1={CY}
@@ -282,65 +347,45 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
                   x={CX}
                   y={22}
                   textAnchor="middle"
-                  fill="#475569"
-                  fontSize="10"
-                  fontWeight="500"
+                  fill="#334155"
+                  fontSize={isCaptureMode ? '12.5' : '11'}
+                  fontWeight="600"
                   fontFamily="Inter, -apple-system, sans-serif"
                 >
-                  Forward 0&deg;
+                  Push toward: Forward
                 </text>
                 <text
-                  x={SIZE - 12}
-                  y={CY + 3}
-                  textAnchor="end"
-                  fill="#475569"
-                  fontSize="10"
-                  fontWeight="500"
-                  fontFamily="Inter, -apple-system, sans-serif"
-                >
-                  Right 90&deg;
-                </text>
-                <text
-                  x={CX}
-                  y={SIZE - 12}
-                  textAnchor="middle"
-                  fill="#475569"
-                  fontSize="10"
-                  fontWeight="500"
-                  fontFamily="Inter, -apple-system, sans-serif"
-                >
-                  Back 180&deg;
-                </text>
-                <text
-                  x={12}
-                  y={CY + 3}
+                  x={CX + MAX_R + 10}
+                  y={CY + 4}
                   textAnchor="start"
-                  fill="#475569"
-                  fontSize="10"
-                  fontWeight="500"
+                  fill="#334155"
+                  fontSize={isCaptureMode ? '12.5' : '11'}
+                  fontWeight="600"
                   fontFamily="Inter, -apple-system, sans-serif"
                 >
-                  Left 270&deg;
-                </text>
-                <text
-                  x={SIZE - 12}
-                  y={38}
-                  textAnchor="end"
-                  fill="#64748b"
-                  fontSize="9"
-                  fontFamily="IBM Plex Mono, monospace"
-                >
-                  push impulse, N&middot;s
+                  Right
                 </text>
                 <text
                   x={CX}
-                  y={CY + 3}
+                  y={SIZE - 14}
                   textAnchor="middle"
-                  fill="#94a3b8"
-                  fontSize="8.5"
-                  fontFamily="IBM Plex Mono, monospace"
+                  fill="#334155"
+                  fontSize={isCaptureMode ? '12.5' : '11'}
+                  fontWeight="600"
+                  fontFamily="Inter, -apple-system, sans-serif"
                 >
-                  N&middot;s
+                  Back
+                </text>
+                <text
+                  x={CX - MAX_R - 10}
+                  y={CY + 4}
+                  textAnchor="end"
+                  fill="#334155"
+                  fontSize={isCaptureMode ? '12.5' : '11'}
+                  fontWeight="600"
+                  fontFamily="Inter, -apple-system, sans-serif"
+                >
+                  Left
                 </text>
               </svg>
 
@@ -356,9 +401,10 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
               </div>
 
               <p className="basin-caption">
-                Each cell requires survival across all 4 gait phases (+0.0, +0.2, +0.4, +0.6 s) over
-                a 3.0 s recovery window; each direction stops at its first failure, and higher
-                impulses along that direction are counted as failures.
+                Radial scale in N&middot;s (hollow markers on the &lt;15 ring failed at 15
+                N&middot;s). Each direction reports the worst case over 4 gait phases (+0.0, +0.2,
+                +0.4, +0.6 s) across a 3.0 s recovery window. Unitree&apos;s policy is weaker
+                against pushes toward its right.
               </p>
             </div>
 
@@ -431,64 +477,68 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
                 </div>
               </div>
 
-              <div className="basin-card">
-                {hoveredNominal && hoveredPerturbed ? (
-                  <>
-                    <div className="basin-row">
-                      <strong>Push angle {hoveredNominal.angleDeg}&deg;</strong>
-                      <span
-                        className="tabular"
-                        style={{
-                          color:
-                            hoveredPerturbed.maxSurvivedImpulseNs >=
+              {!isCaptureMode && (
+                <div className="basin-card">
+                  {hoveredNominal && hoveredPerturbed ? (
+                    <>
+                      <div className="basin-row">
+                        <strong>Push angle {hoveredNominal.angleDeg}&deg;</strong>
+                        <span
+                          className="tabular"
+                          style={{
+                            color:
+                              hoveredPerturbed.maxSurvivedImpulseNs >=
+                              hoveredNominal.maxSurvivedImpulseNs
+                                ? '#15803d'
+                                : '#be123c',
+                            fontWeight: 500,
+                          }}
+                        >
+                          Delta:{' '}
+                          {hoveredPerturbed.maxSurvivedImpulseNs -
+                            hoveredNominal.maxSurvivedImpulseNs >=
+                          0
+                            ? '+'
+                            : ''}
+                          {(
+                            hoveredPerturbed.maxSurvivedImpulseNs -
                             hoveredNominal.maxSurvivedImpulseNs
-                              ? '#15803d'
-                              : '#be123c',
-                          fontWeight: 500,
-                        }}
-                      >
-                        Delta:{' '}
-                        {hoveredPerturbed.maxSurvivedImpulseNs -
-                          hoveredNominal.maxSurvivedImpulseNs >=
-                        0
-                          ? '+'
-                          : ''}
-                        {(
-                          hoveredPerturbed.maxSurvivedImpulseNs -
-                          hoveredNominal.maxSurvivedImpulseNs
-                        ).toFixed(1)}{' '}
-                        N&middot;s
-                      </span>
-                    </div>
-                    <div className="basin-row">
-                      <span>Nominal max survived</span>
-                      <span className="tabular" style={{ color: '#2563eb', fontWeight: 500 }}>
-                        {hoveredNominal.maxSurvivedImpulseNs.toFixed(1)} N&middot;s
-                      </span>
-                    </div>
-                    <div className="basin-row">
-                      <span>Perturbed max survived</span>
-                      <span className="tabular" style={{ color: '#c85a17', fontWeight: 500 }}>
-                        {hoveredPerturbed.maxSurvivedImpulseNs.toFixed(1)} N&middot;s
-                      </span>
-                    </div>
-                  </>
-                ) : (
-                  <span className="basin-hover-note">
-                    Hover any polar sector to inspect directional fall thresholds.
-                  </span>
-                )}
-              </div>
+                          ).toFixed(1)}{' '}
+                          N&middot;s
+                        </span>
+                      </div>
+                      <div className="basin-row">
+                        <span>Nominal max survived</span>
+                        <span className="tabular" style={{ color: '#2563eb', fontWeight: 500 }}>
+                          {hoveredNominal.maxSurvivedImpulseNs.toFixed(1)} N&middot;s
+                        </span>
+                      </div>
+                      <div className="basin-row">
+                        <span>Perturbed max survived</span>
+                        <span className="tabular" style={{ color: '#c85a17', fontWeight: 500 }}>
+                          {hoveredPerturbed.maxSurvivedImpulseNs.toFixed(1)} N&middot;s
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <span className="basin-hover-note">
+                      Hover any polar sector to inspect directional fall thresholds.
+                    </span>
+                  )}
+                </div>
+              )}
 
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={onRerun}
-                disabled={running}
-              >
-                <RefreshCw size={13} />
-                Re-run with current sliders
-              </button>
+              {!isCaptureMode && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={onRerun}
+                  disabled={running}
+                >
+                  <RefreshCw size={13} />
+                  Re-run with current sliders
+                </button>
+              )}
             </div>
           </div>
         )}

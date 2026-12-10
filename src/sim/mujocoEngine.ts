@@ -158,6 +158,10 @@ function getGravityOrientationMj(qw: number, qx: number, qy: number, qz: number)
   ];
 }
 
+function getYawFromMjQuat(qw: number, qx: number, qy: number, qz: number): number {
+  return Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
+}
+
 function quatConjMj(w: number, x: number, y: number, z: number): [number, number, number, number] {
   return [w, -x, -y, -z];
 }
@@ -240,6 +244,28 @@ export interface PushBotEngineOptions {
   meshBuffers?: Record<string, Uint8Array>;
   /** Optional preloaded ONNX buffers (useful in Node/Vitest). */
   onnxBuffers?: Partial<Record<PolicyId, Uint8Array>>;
+}
+
+export interface SettledPhaseTelemetry {
+  step: number;
+  offsetSec: number;
+  xM: number;
+  yM: number;
+  yawDeg: number;
+}
+
+export interface DirectionalPhaseProbeEntry {
+  angleDeg: number;
+  impulseNs: number;
+  forceMjPhase0: Vec3;
+  pelvisDeltaYPhase0M: number;
+  survivedByPhase: boolean[];
+  allSurvived: boolean;
+}
+
+export interface DirectionalPhaseProbeResult {
+  settledPhases: SettledPhaseTelemetry[];
+  entries: DirectionalPhaseProbeEntry[];
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1815,6 +1841,195 @@ export class PushBotEngine implements IPushBotEngine {
       );
 
       return result;
+    } finally {
+      trialWorld.data.delete();
+      this.params.velocityCommand = savedCmd;
+      this.params.paused = wasPaused;
+      this.model.geom_friction[this.floorGeomId * 3] = this.params.floorFriction;
+      this.reset();
+    }
+  }
+
+  /**
+   * Diagnostic probe matching runBasinSweep settle phases (steps 150, 250, 350, 450)
+   * and 3.0 s recovery evaluation, returning per-phase survival and settle yaw/xy telemetry.
+   */
+  async probeDirectionalPhases(
+    anglesDeg: number[],
+    impulsesNs: number[],
+    conditions: SweepConditions = {
+      controlLatencyMs: 0,
+      floorFriction: 1.0,
+      actuatorStrength: 1.0,
+      sensorNoiseStd: 0.0,
+    }
+  ): Promise<DirectionalPhaseProbeResult> {
+    if (!this.initialized) {
+      throw new Error('PushBotEngine.init() must be called before probeDirectionalPhases().');
+    }
+
+    const wasPaused = this.params.paused;
+    this.params.paused = true;
+    const trialWorld = this.createWorldState(999);
+    const savedCmd = { ...this.params.velocityCommand };
+    this.params.velocityCommand = { vx: 0, vy: 0, vyaw: 0 };
+
+    const phaseSettleSteps = [150, 250, 350, 450];
+    const evalSteps = Math.round(3.0 / PHYSICS_DT);
+
+    interface ProbeSnap {
+      qpos: Float64Array;
+      qvel: Float64Array;
+      qaccWarmstart: Float64Array | null;
+      ctrl: Float64Array;
+      time: number;
+      lstmState: LstmState;
+      latencyBuffer: ActionLatencyBuffer;
+      lastAction: Float32Array;
+      targetDofPos: Float32Array;
+      substepCounter: number;
+      prevComMj: Vec3;
+      comVelMj: Vec3;
+      rng: SeededNormalRng;
+      hasFallen: boolean;
+      yawRad: number;
+    }
+
+    const capture = (w: WorldState): ProbeSnap => {
+      const buf = new ActionLatencyBuffer(POLICY_ACT_DIM, 36);
+      w.latencyBuffer.copyInto(buf);
+      const yawRad = getYawFromMjQuat(
+        w.data.qpos[3],
+        w.data.qpos[4],
+        w.data.qpos[5],
+        w.data.qpos[6]
+      );
+      return {
+        qpos: new Float64Array(w.data.qpos),
+        qvel: new Float64Array(w.data.qvel),
+        qaccWarmstart: w.data.qacc_warmstart ? new Float64Array(w.data.qacc_warmstart) : null,
+        ctrl: new Float64Array(w.data.ctrl),
+        time: w.data.time,
+        lstmState: cloneLstmState(w.lstmState),
+        latencyBuffer: buf,
+        lastAction: new Float32Array(w.lastAction),
+        targetDofPos: new Float32Array(w.targetDofPos),
+        substepCounter: w.substepCounter,
+        prevComMj: [...w.prevComMj],
+        comVelMj: [...w.comVelMj],
+        rng: w.rng.clone(),
+        hasFallen: w.hasFallen,
+        yawRad,
+      };
+    };
+
+    const restore = (w: WorldState, snap: ProbeSnap): void => {
+      w.data.qpos.set(snap.qpos);
+      w.data.qvel.set(snap.qvel);
+      if (snap.qaccWarmstart && w.data.qacc_warmstart) {
+        w.data.qacc_warmstart.set(snap.qaccWarmstart);
+      }
+      w.data.ctrl.set(snap.ctrl);
+      w.data.xfrc_applied.fill(0);
+      w.data.time = snap.time;
+      this.mj.mj_forward(this.model, w.data);
+      w.lstmState = cloneLstmState(snap.lstmState);
+      snap.latencyBuffer.copyInto(w.latencyBuffer);
+      w.lastAction.set(snap.lastAction);
+      w.targetDofPos.set(snap.targetDofPos);
+      w.substepCounter = snap.substepCounter;
+      w.prevComMj = [...snap.prevComMj];
+      w.comVelMj = [...snap.comVelMj];
+      w.rng = snap.rng.clone();
+      w.activeShove = null;
+      w.activeShoveBodyId = this.pelvisBodyId;
+      w.activeShoveForceMj = [0, 0, 0];
+      w.activeShoveTorqueMj = [0, 0, 0];
+      w.activeShoveHitOffsetMj = [0, 0, 0];
+      w.hasFallen = snap.hasFallen;
+      w.fallTimeSec = null;
+      w.fallTiltDeg = null;
+      w.torsoTiltDeg = 0;
+    };
+
+    try {
+      const snaps: ProbeSnap[] = [];
+      const settledPhases: SettledPhaseTelemetry[] = [];
+      this.resetWorld(trialWorld, 999);
+      let currentStep = 0;
+      for (let i = 0; i < phaseSettleSteps.length; i++) {
+        const targetStep = phaseSettleSteps[i];
+        while (currentStep < targetStep) {
+          await this.stepWorldSubstep(trialWorld, conditions, false);
+          currentStep += 1;
+        }
+        const snap = capture(trialWorld);
+        snaps.push(snap);
+        settledPhases.push({
+          step: targetStep,
+          offsetSec: (targetStep - 150) * PHYSICS_DT,
+          xM: snap.qpos[0],
+          yM: snap.qpos[1],
+          yawDeg: (snap.yawRad * 180) / Math.PI,
+        });
+      }
+
+      const entries: DirectionalPhaseProbeEntry[] = [];
+      const dur = 0.1;
+      const pulseSteps = Math.round(dur / PHYSICS_DT);
+
+      for (const angleDeg of anglesDeg) {
+        const rad = (angleDeg * Math.PI) / 180;
+        for (const impulseNs of impulsesNs) {
+          const forceMag = impulseNs / dur;
+          const survivedByPhase: boolean[] = [];
+          let forceMjPhase0: Vec3 = [0, 0, 0];
+          let pelvisDeltaYPhase0M = 0;
+
+          for (let pIdx = 0; pIdx < snaps.length; pIdx++) {
+            const snap = snaps[pIdx];
+            if (snap.hasFallen) {
+              survivedByPhase.push(false);
+              continue;
+            }
+            restore(trialWorld, snap);
+            const yBefore = trialWorld.data.xpos[this.pelvisBodyId * 3 + 1];
+            this.applyShoveToWorld(
+              trialWorld,
+              [Math.cos(rad) * forceMag, 0, Math.sin(rad) * forceMag],
+              dur
+            );
+            if (pIdx === 0) {
+              forceMjPhase0 = [...trialWorld.activeShoveForceMj];
+            }
+
+            let survived = true;
+            for (let s = 0; s < evalSteps; s++) {
+              await this.stepWorldSubstep(trialWorld, conditions, false);
+              if (pIdx === 0 && s === pulseSteps - 1) {
+                pelvisDeltaYPhase0M =
+                  trialWorld.data.xpos[this.pelvisBodyId * 3 + 1] - yBefore;
+              }
+              if (trialWorld.hasFallen) {
+                survived = false;
+                break;
+              }
+            }
+            survivedByPhase.push(survived);
+          }
+
+          entries.push({
+            angleDeg,
+            impulseNs,
+            forceMjPhase0,
+            pelvisDeltaYPhase0M,
+            survivedByPhase,
+            allSurvived: survivedByPhase.every(Boolean),
+          });
+        }
+      }
+
+      return { settledPhases, entries };
     } finally {
       trialWorld.data.delete();
       this.params.velocityCommand = savedCmd;

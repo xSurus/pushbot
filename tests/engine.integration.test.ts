@@ -343,4 +343,76 @@ describe('Unitree G1 MuJoCo WASM + Real RL Policy Integration', () => {
 
     engine.dispose();
   }, 30000);
+
+  it('diagnoses settle yaw/xy drift and mirrors 90/270 and 45/315 pushes at 25 and 35 Ns across all 4 phases', async () => {
+    const engine = new PushBotEngine(loadLocalAssets());
+    await engine.init();
+
+    const nominalProbe = await engine.probeDirectionalPhases(
+      [90, 270, 45, 315],
+      [25, 35],
+      {
+        controlLatencyMs: 0,
+        floorFriction: 1.0,
+        actuatorStrength: 1.0,
+        sensorNoiseStd: 0.0,
+      }
+    );
+
+    const gapProbe = await engine.probeDirectionalPhases(
+      [90, 270, 45, 315],
+      [25, 35],
+      {
+        controlLatencyMs: 36,
+        floorFriction: 0.45,
+        actuatorStrength: 0.8,
+        sensorNoiseStd: 0.03,
+      }
+    );
+
+    console.log('=== SETTLED PHASES (NOMINAL) ===');
+    for (const p of nominalProbe.settledPhases) {
+      console.log(
+        `step=${p.step} (+${p.offsetSec.toFixed(1)}s): x=${p.xM.toFixed(4)}m, y=${p.yM.toFixed(4)}m, yaw=${p.yawDeg.toFixed(2)}deg`
+      );
+    }
+
+    console.log('=== SETTLED PHASES (COMBINED_GAP) ===');
+    for (const p of gapProbe.settledPhases) {
+      console.log(
+        `step=${p.step} (+${p.offsetSec.toFixed(1)}s): x=${p.xM.toFixed(4)}m, y=${p.yM.toFixed(4)}m, yaw=${p.yawDeg.toFixed(2)}deg`
+      );
+    }
+
+    console.log('=== MIRROR TEST (NOMINAL) ===');
+    for (const e of nominalProbe.entries) {
+      console.log(
+        `angle=${e.angleDeg}deg, impulse=${e.impulseNs}Ns, forceMj=[${e.forceMjPhase0.map((v) => v.toFixed(1)).join(', ')}], dY_0.1s=${e.pelvisDeltaYPhase0M.toFixed(4)}m, phases=[${e.survivedByPhase.map((b) => (b ? 'PASS' : 'FAIL')).join(', ')}], all=${e.allSurvived}`
+      );
+    }
+
+    console.log('=== MIRROR TEST (COMBINED_GAP) ===');
+    for (const e of gapProbe.entries) {
+      console.log(
+        `angle=${e.angleDeg}deg, impulse=${e.impulseNs}Ns, forceMj=[${e.forceMjPhase0.map((v) => v.toFixed(1)).join(', ')}], dY_0.1s=${e.pelvisDeltaYPhase0M.toFixed(4)}m, phases=[${e.survivedByPhase.map((b) => (b ? 'PASS' : 'FAIL')).join(', ')}], all=${e.allSurvived}`
+      );
+    }
+
+    // Verify angleDeg = 90 pushes toward robot's right (MuJoCo -y)
+    const entry90 = nominalProbe.entries.find((e) => e.angleDeg === 90 && e.impulseNs === 25)!;
+    expect(entry90.forceMjPhase0[1]).toBeLessThan(-200);
+    expect(entry90.pelvisDeltaYPhase0M).toBeLessThan(0);
+
+    // Verify angleDeg = 270 pushes toward robot's left (MuJoCo +y)
+    const entry270 = nominalProbe.entries.find((e) => e.angleDeg === 270 && e.impulseNs === 25)!;
+    expect(entry270.forceMjPhase0[1]).toBeGreaterThan(200);
+    expect(entry270.pelvisDeltaYPhase0M).toBeGreaterThan(0);
+
+    expect(nominalProbe.settledPhases).toHaveLength(4);
+    expect(nominalProbe.entries).toHaveLength(8);
+    expect(nominalProbe.settledPhases.every((p) => Math.abs(p.yawDeg) < 5)).toBe(true);
+    expect(gapProbe.settledPhases.every((p) => Math.abs(p.yawDeg) < 5)).toBe(true);
+
+    engine.dispose();
+  }, 120000);
 });

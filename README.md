@@ -20,7 +20,7 @@ You can toggle a force and torque x-ray overlay to inspect 3D ground-reaction fo
 
 Click and drag directly on the Unitree G1 to apply 3D shoves, throw 2.5 kg boxes at the torso or knees, steer locomotion velocity commands (`WASD` or sliders), and tune live control latency (0 to 60 ms), floor friction (0.2 to 1.5), actuator strength (0.5x to 1.0x), and sensor noise.
 
-The push survival map runs a deterministic 16-direction x 5-impulse survival grid comparing the Unitree G1 policy under nominal conditions (0 ms delay, mu = 1.0, 1.0x torque) against the current perturbed deployment conditions.
+The push survival map runs a deterministic 16-direction x 5-impulse survival grid (worst case over 4 gait phases) comparing the Unitree G1 policy under nominal conditions (0 ms delay, mu = 1.0, 1.0x torque) against the current perturbed deployment conditions. Under the combined perturbation (+36 ms delay, mu = 0.45, 0.80x torque, sensor noise 0.03), average survivable push drops from 27.8 to 12.5 N·s (a 55.1% drop). Unitree's policy is weaker against pushes toward its right.
 
 ## Local development
 

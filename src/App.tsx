@@ -494,6 +494,10 @@ export const App: React.FC = () => {
         running={basinRunning}
         progress={basinProgress}
         result={basinResult}
+        staticRender={
+          typeof window !== 'undefined' &&
+          new URLSearchParams(window.location.search).get('capture') === '1'
+        }
         onClose={() => setBasinOpen(false)}
         onRerun={handleRunBasinSweep}
       />
