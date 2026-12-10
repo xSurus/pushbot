@@ -7,7 +7,7 @@
 
   <worldbody>
     <light pos="1.5 1.5 4.0" dir="-0.3 -0.3 -1" directional="true"/>
-    <geom name="floor" size="0 0 0.05" type="plane" friction="1.0 0.005 0.0001" rgba="0.90 0.91 0.93 1"/>
+    <geom name="floor" size="0 0 0.05" type="plane" priority="1" friction="1.0 0.005 0.0001" rgba="0.90 0.91 0.93 1"/>
 
     <!-- 4 pooled calibration test blocks (2.5 kg each, parked off-stage until thrown) -->
     <body name="projectile_0" pos="0 -30 2.0">

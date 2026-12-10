@@ -29,7 +29,7 @@ interface ControlDockProps {
 
 const GHOST_PRESET_OPTIONS: Array<{ id: CounterfactualPresetId; label: string }> = [
   { id: 'off', label: 'Off' },
-  { id: 'latency_35ms', label: '+35 ms Latency' },
+  { id: 'latency_36ms', label: '+36 ms Latency' },
   { id: 'ice_floor', label: '0.30x Ice Floor' },
   { id: 'weak_actuators', label: '0.60x Weak Motors' },
 ];
@@ -84,7 +84,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
 
   return (
     <aside className="control-panel" aria-label="Simulation controls">
-      {/* Honest Policy Provenance */}
+      {/* Policy provenance */}
       <section className="panel-section">
         <div className="section-header">
           <span className="section-title">
@@ -240,7 +240,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
       {/* Domain perturbation sliders */}
       <section className="panel-section">
         <div className="section-header">
-          <span className="section-title">Sim-to-Real Perturbations</span>
+          <span className="section-title">Deployment perturbations</span>
           <span className="section-meta tabular">Live</span>
         </div>
 
@@ -292,7 +292,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
               type="range"
               className="studio-slider"
               min={0.5}
-              max={1.4}
+              max={1.0}
               step={0.05}
               value={params.actuatorStrength}
               onChange={(e) =>
@@ -370,7 +370,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             disabled={basinRunning}
           >
             <Compass size={14} />
-            {basinRunning ? 'Running Sweep...' : 'Compare Survival Basin'}
+            {basinRunning ? 'Running sweep...' : 'Push survival map'}
           </button>
         </div>
       </section>

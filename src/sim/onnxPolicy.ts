@@ -140,24 +140,10 @@ export class OnnxPolicyRunner {
     let session: ort.InferenceSession;
 
     try {
-      if (this.backend === 'webgpu') {
-        try {
-          session = await ort.InferenceSession.create(bytes, {
-            executionProviders: ['webgpu'],
-            graphOptimizationLevel: 'all',
-          });
-        } catch {
-          session = await ort.InferenceSession.create(bytes, {
-            executionProviders: ['wasm'],
-            graphOptimizationLevel: 'all',
-          });
-        }
-      } else {
-        session = await ort.InferenceSession.create(bytes, {
-          executionProviders: ['wasm'],
-          graphOptimizationLevel: 'all',
-        });
-      }
+      session = await ort.InferenceSession.create(bytes, {
+        executionProviders: ['wasm'],
+        graphOptimizationLevel: 'all',
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       throw new Error(

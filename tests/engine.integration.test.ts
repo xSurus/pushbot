@@ -100,7 +100,7 @@ describe('Unitree G1 MuJoCo WASM + Real RL Policy Integration', () => {
     engine.dispose();
   }, 30000);
 
-  it('runs the Dual-World Counterfactual Ghost Twin in lockstep and diverges under sim-to-real gap', async () => {
+  it('runs the Dual-World Counterfactual Ghost Twin in lockstep and diverges under combined perturbation', async () => {
     const engine = new PushBotEngine(loadLocalAssets());
     await engine.init();
 
@@ -118,7 +118,7 @@ describe('Unitree G1 MuJoCo WASM + Real RL Policy Integration', () => {
     }
     expect(engine.getSnapshot().ghost?.active).toBe(false);
 
-    // Apply a strong shove: ghost should snapshot and diverge under 35ms delay + 0.45 friction
+    // Apply a strong shove: ghost should snapshot and diverge under 36 ms delay + 0.45 friction
     engine.applyShove([260, 0, 80], 0.12);
     let snap = engine.getSnapshot();
     for (let f = 0; f < 75; f++) {
@@ -144,30 +144,43 @@ describe('Unitree G1 MuJoCo WASM + Real RL Policy Integration', () => {
     engine.dispose();
   }, 30000);
 
-  it('executes an honest Nominal vs Perturbed Polar Survival Basin Sweep', async () => {
+  it('executes a deterministic Nominal vs Perturbed Push Survival Map sweep', async () => {
     const engine = new PushBotEngine(loadLocalAssets());
     await engine.init();
     engine.updateParams({
-      controlLatencyMs: 35,
+      controlLatencyMs: 36,
       floorFriction: 0.45,
       actuatorStrength: 0.8,
     });
     engine.reset();
 
-    const sweep = await engine.runBasinSweep(undefined, {
+    const sweepA = await engine.runBasinSweep(undefined, {
+      numAngles: 4,
+      impulsesNs: [12, 24, 38],
+    });
+    const sweepB = await engine.runBasinSweep(undefined, {
       numAngles: 4,
       impulsesNs: [12, 24, 38],
     });
 
-    expect(sweep.numAngles).toBe(4);
-    expect(sweep.nominalDeployment.angles).toHaveLength(4);
-    expect(sweep.perturbedDeployment.angles).toHaveLength(4);
-    expect(sweep.nominalDeployment.survivalRate).toBeGreaterThanOrEqual(
-      sweep.perturbedDeployment.survivalRate
+    expect(sweepA.numAngles).toBe(4);
+    expect(sweepA.phasesPerCell).toBe(4);
+    expect(sweepA.evalWindowSec).toBe(3.0);
+    expect(sweepA.nominalDeployment.angles).toHaveLength(4);
+    expect(sweepA.perturbedDeployment.angles).toHaveLength(4);
+    expect(sweepA.nominalDeployment.survivalRate).toBeGreaterThanOrEqual(
+      sweepA.perturbedDeployment.survivalRate
+    );
+    // Determinism: two consecutive sweeps must produce identical survival grids
+    expect(sweepB.nominalDeployment.angles).toEqual(sweepA.nominalDeployment.angles);
+    expect(sweepB.perturbedDeployment.angles).toEqual(sweepA.perturbedDeployment.angles);
+    expect(sweepB.nominalDeployment.meanThresholdNs).toBe(sweepA.nominalDeployment.meanThresholdNs);
+    expect(sweepB.perturbedDeployment.meanThresholdNs).toBe(
+      sweepA.perturbedDeployment.meanThresholdNs
     );
 
     engine.dispose();
-  }, 60000);
+  }, 120000);
 
   it('disengages RL policy on fall, settles passively with zero torque spikes, locks fall telemetry, and recovers cleanly on reset()', async () => {
     const engine = new PushBotEngine(loadLocalAssets());
@@ -248,7 +261,7 @@ describe('Unitree G1 MuJoCo WASM + Real RL Policy Integration', () => {
       controlLatencyMs: 0,
       floorFriction: 1.0,
       actuatorStrength: 1.0,
-      counterfactualPreset: 'latency_35ms',
+      counterfactualPreset: 'latency_36ms',
     });
     engine.reset();
 

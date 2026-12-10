@@ -13,7 +13,9 @@ import {
   buildBodyAssembly,
   createRobotMaterials,
   disposeRobotMaterials,
+  loadStlGeometryCached,
   type RobotMaterialSet,
+  type StlLoadProgress,
 } from './robotBuilder';
 
 export interface ShoveDragPreview {
@@ -672,10 +674,13 @@ export class PushBotStage {
   }
 
   /**
-   * Loads official Unitree G1 STL meshes and constructs both the solid robot
-   * and the translucent Counterfactual Ghost Twin sharing the exact same GPU geometries.
+   * Loads Unitree G1 STL meshes and constructs both the solid robot
+   * and the translucent Counterfactual Ghost Twin sharing the same GPU geometries.
    */
-  public async buildSceneFromSpecs(specs: GeomSpec[]): Promise<void> {
+  public async buildSceneFromSpecs(
+    specs: GeomSpec[],
+    onProgress?: (progress: StlLoadProgress) => void
+  ): Promise<void> {
     for (const grp of this.bodyGroups.values()) {
       this.scene.remove(grp);
     }
@@ -686,6 +691,56 @@ export class PushBotStage {
     this.bodyGroupsByName.clear();
     this.ghostBodyGroups.clear();
     this.robotPickMeshes = [];
+
+    // Preload unique STL meshes once with aggregate byte and file progress tracking
+    const uniqueMeshUrls = Array.from(
+      new Set(
+        specs
+          .filter((s) => s.type === 'mesh' && Boolean(s.meshFile))
+          .map((s) => s.meshFile as string)
+      )
+    );
+    if (uniqueMeshUrls.length > 0) {
+      const fileBytes = new Map<string, { loaded: number; total: number }>();
+      let completedFiles = 0;
+      const emitProgress = () => {
+        if (!onProgress) return;
+        let loadedBytes = 0;
+        let totalBytes = 0;
+        for (const entry of fileBytes.values()) {
+          loadedBytes += entry.loaded;
+          totalBytes += entry.total;
+        }
+        onProgress({
+          loadedBytes,
+          totalBytes,
+          completedFiles,
+          totalFiles: uniqueMeshUrls.length,
+        });
+      };
+
+      emitProgress();
+      await Promise.all(
+        uniqueMeshUrls.map(async (url) => {
+          fileBytes.set(url, { loaded: 0, total: 0 });
+          try {
+            await loadStlGeometryCached(url, (loaded, total) => {
+              const prev = fileBytes.get(url);
+              fileBytes.set(url, {
+                loaded,
+                total: total > 0 ? total : prev?.total ?? 0,
+              });
+              emitProgress();
+            });
+          } catch {
+            // Individual mesh fallback handled inside buildBodyAssembly
+          } finally {
+            completedFiles += 1;
+            emitProgress();
+          }
+        })
+      );
+    }
 
     const specsByBody = new Map<number, GeomSpec[]>();
     for (const spec of specs) {

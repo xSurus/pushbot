@@ -13,9 +13,9 @@ export const HeaderHud: React.FC<HeaderHudProps> = ({
 }) => {
   const fps = snapshot ? Math.round(snapshot.fps) : 60;
   const fallen = snapshot?.hasFallen ?? false;
-  const backendLabel = snapshot?.backend === 'webgpu' ? 'WebGPU' : 'WASM';
   const inferenceMs = snapshot ? snapshot.inferenceMs.toFixed(1) : '0.0';
   const physicsHz = snapshot?.physicsHz ?? 500;
+  const realTimeFactor = snapshot?.realTimeFactor ?? 1;
 
   return (
     <header className="header-hud">
@@ -34,7 +34,7 @@ export const HeaderHud: React.FC<HeaderHudProps> = ({
         Unitree G1 &middot;{' '}
         {snapshot?.isCustomPrimaryPolicy
           ? `Custom ONNX (${snapshot.primaryPolicyLabel})`
-          : 'Real RL Locomotion Policy (unitree_rl_gym)'}
+          : 'RL Locomotion Policy (unitree_rl_gym)'}
       </p>
       <div className="status-line tabular">
         <span className={`status-dot ${fallen ? 'fallen' : ''}`} />
@@ -42,11 +42,12 @@ export const HeaderHud: React.FC<HeaderHudProps> = ({
         <span className="status-sep">&middot;</span>
         <span>{fps} fps</span>
         <span className="status-sep">&middot;</span>
-        <span>
-          {backendLabel} {inferenceMs} ms
-        </span>
+        <span>WASM {inferenceMs} ms</span>
         <span className="status-sep">&middot;</span>
-        <span>{physicsHz} Hz MuJoCo</span>
+        <span>
+          {physicsHz} Hz MuJoCo
+          {realTimeFactor < 0.98 ? ` (${realTimeFactor.toFixed(2)}x RT)` : ''}
+        </span>
       </div>
     </header>
   );

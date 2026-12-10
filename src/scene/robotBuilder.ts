@@ -24,12 +24,22 @@ export interface RobotMaterialSet {
 const stlLoader = new STLLoader();
 const geometryCache = new Map<string, Promise<THREE.BufferGeometry>>();
 
+export interface StlLoadProgress {
+  loadedBytes: number;
+  totalBytes: number;
+  completedFiles: number;
+  totalFiles: number;
+}
+
 /**
- * Loads an official Unitree G1 STL mesh once, rotates its vertices from MuJoCo
+ * Loads a Unitree G1 STL mesh once, rotates its vertices from MuJoCo
  * local Z-up into Three.js local Y-up (-90 deg around X), and caches the
- * BufferGeometry so both the solid robot and Ghost Twin share the exact GPU buffers.
+ * BufferGeometry so both the solid robot and Ghost Twin share the same GPU buffers.
  */
-export function loadStlGeometryCached(url: string): Promise<THREE.BufferGeometry> {
+export function loadStlGeometryCached(
+  url: string,
+  onProgress?: (loadedBytes: number, totalBytes: number) => void
+): Promise<THREE.BufferGeometry> {
   const existing = geometryCache.get(url);
   if (existing) {
     return existing;
@@ -47,7 +57,12 @@ export function loadStlGeometryCached(url: string): Promise<THREE.BufferGeometry
         geometry.computeBoundingSphere();
         resolve(geometry);
       },
-      undefined,
+      (event) => {
+        if (onProgress) {
+          const total = event.lengthComputable ? event.total : 0;
+          onProgress(event.loaded, total);
+        }
+      },
       (err) => {
         geometryCache.delete(url);
         reject(err instanceof Error ? err : new Error(`Failed to load STL mesh: ${url}`));

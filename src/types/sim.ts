@@ -22,11 +22,11 @@ export interface CustomPolicyInfo {
   isRecurrent: boolean;
 }
 
-export type InferenceBackend = 'webgpu' | 'wasm';
+export type InferenceBackend = 'wasm';
 
 export type CounterfactualPresetId =
   | 'off'
-  | 'latency_35ms'
+  | 'latency_36ms'
   | 'ice_floor'
   | 'weak_actuators'
   | 'sensor_noise'
@@ -172,12 +172,13 @@ export const COUNTERFACTUAL_PRESETS: Record<CounterfactualPresetId, Counterfactu
     actuatorStrength: 1.0,
     sensorNoiseStd: 0.0,
   },
-  latency_35ms: {
-    id: 'latency_35ms',
-    label: '+35 ms Control Latency',
-    shortLabel: '+35 ms Delay',
-    description: 'Ghost runs the exact same RL policy with a 35 ms observation-to-action delay.',
-    controlLatencyMs: 35,
+  latency_36ms: {
+    id: 'latency_36ms',
+    label: '+36 ms Control Latency',
+    shortLabel: '+36 ms Delay',
+    description:
+      'Ghost runs the same RL policy with a 36 ms action delay (18 physics steps), compared against the primary at default conditions.',
+    controlLatencyMs: 36,
     floorFriction: 1.0,
     actuatorStrength: 1.0,
     sensorNoiseStd: 0.0,
@@ -186,7 +187,8 @@ export const COUNTERFACTUAL_PRESETS: Record<CounterfactualPresetId, Counterfactu
     id: 'ice_floor',
     label: '0.30x Ice Floor',
     shortLabel: '0.30x Ice',
-    description: 'Ghost steps on low-friction ice (mu = 0.30) under the exact same perturbation.',
+    description:
+      'Ghost steps on low-friction ice (mu = 0.30) under the same perturbation, compared against the primary at default conditions.',
     controlLatencyMs: 0,
     floorFriction: 0.3,
     actuatorStrength: 1.0,
@@ -196,7 +198,8 @@ export const COUNTERFACTUAL_PRESETS: Record<CounterfactualPresetId, Counterfactu
     id: 'weak_actuators',
     label: '0.60x Weak Actuators',
     shortLabel: '0.60x Torque',
-    description: 'Ghost has 40% degraded motor torque authority under the same shove.',
+    description:
+      'Ghost scales the whole PD joint torque and torque cap by 0.60x under the same shove, compared against the primary at default conditions.',
     controlLatencyMs: 0,
     floorFriction: 1.0,
     actuatorStrength: 0.6,
@@ -206,7 +209,8 @@ export const COUNTERFACTUAL_PRESETS: Record<CounterfactualPresetId, Counterfactu
     id: 'sensor_noise',
     label: 'High IMU / Joint Noise',
     shortLabel: 'Sensor Noise',
-    description: 'Ghost receives noisy proprioceptive observations (sigma = 0.12).',
+    description:
+      'Ghost receives noisy proprioceptive observations (sigma = 0.12), compared against the primary at default conditions.',
     controlLatencyMs: 0,
     floorFriction: 1.0,
     actuatorStrength: 1.0,
@@ -214,10 +218,11 @@ export const COUNTERFACTUAL_PRESETS: Record<CounterfactualPresetId, Counterfactu
   },
   combined_gap: {
     id: 'combined_gap',
-    label: 'Sim-to-Real Gap (35 ms + 0.45 mu)',
-    shortLabel: 'Sim-to-Real Gap',
-    description: 'Combined 35 ms control delay, 0.45 friction, and 0.80x actuator torque.',
-    controlLatencyMs: 35,
+    label: 'Combined perturbation (36 ms, mu 0.45, 0.8x torque, noise 0.03)',
+    shortLabel: 'Combined perturbation',
+    description:
+      'Combined 36 ms action delay, 0.45 friction, 0.80x whole-PD torque scale, and 0.03 observation noise.',
+    controlLatencyMs: 36,
     floorFriction: 0.45,
     actuatorStrength: 0.8,
     sensorNoiseStd: 0.03,
@@ -257,13 +262,13 @@ export interface SimParams {
   controlLatencyMs: number;
   /** Floor sliding friction coefficient (0.2 to 1.5, default 1.0). */
   floorFriction: number;
-  /** Actuator torque scale multiplier (0.5 to 1.4, default 1.0). */
+  /** Actuator torque scale multiplier (0.5 to 1.0, default 1.0). */
   actuatorStrength: number;
   /** Proprioceptive Gaussian observation noise std (0.0 to 0.15, default 0.0). */
   sensorNoiseStd: number;
   /** Desired base velocity command [vx, vy, vyaw] fed to the RL policy. */
   velocityCommand: VelocityCommand;
-  /** Active Counterfactual Ghost Twin sim-to-real gap preset. */
+  /** Active Counterfactual Ghost Twin perturbation preset. */
   counterfactualPreset: CounterfactualPresetId;
   /** Simulation playback pause flag. */
   paused: boolean;
@@ -276,6 +281,8 @@ export interface SimSnapshot {
   fps: number;
   /** Physics substep rate (Hz), 500 Hz (dt = 0.002 s). */
   physicsHz: number;
+  /** Real-time factor (simulated seconds / wall seconds, clamped <= 1.0 when substeps saturate). */
+  realTimeFactor: number;
   /** Policy inference rate (Hz), 50 Hz (decimation = 10). */
   policyHz: number;
   /** Last ONNX policy inference latency in milliseconds. */
@@ -356,12 +363,16 @@ export interface BasinSweepResult {
   numAngles: number;
   /** Impulse magnitudes tested at each angle (N*s), ascending. */
   impulsesNs: number[];
-  /** Real G1 RL policy evaluated under nominal conditions (0 ms delay, mu = 1.0, 1.0x torque). */
+  /** G1 RL policy evaluated under nominal conditions (0 ms delay, mu = 1.0, 1.0x torque). */
   nominalDeployment: BasinSweepConditionResult;
-  /** Real G1 RL policy evaluated under current perturbed / sim-to-real gap conditions. */
+  /** G1 RL policy evaluated under current perturbed deployment conditions. */
   perturbedDeployment: BasinSweepConditionResult;
   /** Wall-clock compute time of the sweep in milliseconds. */
   elapsedMs: number;
+  /** Number of evenly spaced gait phases tested per (angle, impulse) cell (all must survive). */
+  phasesPerCell: number;
+  /** Post-push recovery evaluation window in seconds. */
+  evalWindowSec: number;
 }
 
 export interface BasinSweepProgress {
@@ -388,7 +399,7 @@ export const POLICY_CATALOG: Record<PolicyId, PolicyMetadata> = {
     label: 'Unitree G1 RL Locomotion (LSTM)',
     shortLabel: 'G1 RL (LSTM)',
     description:
-      'Official pre-trained recurrent PPO locomotion policy from unitree_rl_gym (47-dim proprioceptive obs -> LSTM-64 -> MLP-32 -> 12 leg joint targets at 50 Hz).',
+      'Official pre-trained recurrent locomotion policy from unitree_rl_gym (47-dim proprioceptive obs -> LSTM-64 -> MLP-32 -> 12 leg joint actions at 50 Hz).',
     provenance: 'unitreerobotics/unitree_rl_gym (deploy/pre_train/g1/motion.pt)',
     license: 'BSD-3-Clause (Unitree Robotics)',
     architecture: 'Obs(47) -> LSTM(64) -> Linear(32) -> ELU -> Linear(12)',
@@ -433,8 +444,10 @@ export interface IPushBotEngine {
   setVelocityCommand(vx: number, vy: number, vyaw: number): void;
   /** Updates live simulation parameters (latency, friction, actuator strength, noise, ghost preset, pause). */
   updateParams(partial: Partial<SimParams>): void;
-  /** Runs a deterministic multi-angle x multi-impulse survival basin comparison
-   * between Nominal Deployment and Perturbed / Sim-to-Real Gap Deployment.
+  /** Runs a deterministic multi-angle x multi-impulse push survival grid comparison
+   * between Nominal Deployment and Perturbed Deployment. Each cell tests 4 evenly spaced
+   * gait phases (+0.0, +0.2, +0.4, +0.6 s) over a 3.0 s recovery window and requires all
+   * 4 phases to survive; each ray stops at the first failure.
    */
   runBasinSweep(
     onProgress?: (progress: BasinSweepProgress) => void,

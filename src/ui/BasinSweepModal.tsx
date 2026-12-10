@@ -92,14 +92,14 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
         className="basin-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Polar Survival Basin Comparison"
+        aria-label="Push survival map comparison"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="basin-header">
           <div>
-            <h2 className="basin-title">Polar Survival Basin</h2>
+            <h2 className="basin-title">Push survival map</h2>
             <p className="basin-subtitle">
-              Unitree G1 RL Policy: Nominal Deployment vs. Perturbed Sim-to-Real Conditions
+              Unitree G1 RL policy: nominal vs. perturbed conditions (16-direction x 5-impulse survival grid)
             </p>
           </div>
           <button
@@ -143,7 +143,7 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
                 width="100%"
                 style={{ maxWidth: 368, height: 'auto' }}
                 role="img"
-                aria-label="Polar survival basin comparison plot"
+                aria-label="Push survival map plot"
               >
                 {/* Interactive hover sectors */}
                 {result.nominalDeployment.angles.map((nomAngle, idx) => {
@@ -323,6 +323,16 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
                   Left 270&deg;
                 </text>
                 <text
+                  x={SIZE - 12}
+                  y={38}
+                  textAnchor="end"
+                  fill="#64748b"
+                  fontSize="9"
+                  fontFamily="IBM Plex Mono, monospace"
+                >
+                  push impulse, N&middot;s
+                </text>
+                <text
                   x={CX}
                   y={CY + 3}
                   textAnchor="middle"
@@ -330,7 +340,7 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
                   fontSize="8.5"
                   fontFamily="IBM Plex Mono, monospace"
                 >
-                  N*s
+                  N&middot;s
                 </text>
               </svg>
 
@@ -344,6 +354,11 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
                   {result.perturbedDeployment.shortLabel}
                 </span>
               </div>
+
+              <p className="basin-caption">
+                Each cell requires survival across all 4 gait phases (+0.0, +0.2, +0.4, +0.6 s) over
+                a 3.0 s recovery window; stops at first failure per direction.
+              </p>
             </div>
 
             <div className="basin-sidebar">
@@ -356,7 +371,7 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
                   </span>
                   <strong className="tabular" style={{ color: '#2563eb' }}>
                     {(result.nominalDeployment.survivalRate * 100).toFixed(0)}% (
-                    {result.nominalDeployment.meanThresholdNs.toFixed(1)} N*s)
+                    {result.nominalDeployment.meanThresholdNs.toFixed(1)} N&middot;s)
                   </strong>
                 </div>
                 <div className="basin-row">
@@ -366,11 +381,11 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
                   </span>
                   <strong className="tabular" style={{ color: '#c85a17' }}>
                     {(result.perturbedDeployment.survivalRate * 100).toFixed(0)}% (
-                    {result.perturbedDeployment.meanThresholdNs.toFixed(1)} N*s)
+                    {result.perturbedDeployment.meanThresholdNs.toFixed(1)} N&middot;s)
                   </strong>
                 </div>
                 <div className="basin-row basin-divider">
-                  <span>Sim-to-real delta</span>
+                  <span>Delta</span>
                   <strong
                     className="tabular"
                     style={{ color: deltaPct >= 0 ? '#15803d' : '#be123c' }}
@@ -441,19 +456,19 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
                           hoveredPerturbed.maxSurvivedImpulseNs -
                           hoveredNominal.maxSurvivedImpulseNs
                         ).toFixed(1)}{' '}
-                        N*s
+                        N&middot;s
                       </span>
                     </div>
                     <div className="basin-row">
                       <span>Nominal max survived</span>
                       <span className="tabular" style={{ color: '#2563eb', fontWeight: 500 }}>
-                        {hoveredNominal.maxSurvivedImpulseNs.toFixed(1)} N*s
+                        {hoveredNominal.maxSurvivedImpulseNs.toFixed(1)} N&middot;s
                       </span>
                     </div>
                     <div className="basin-row">
                       <span>Perturbed max survived</span>
                       <span className="tabular" style={{ color: '#c85a17', fontWeight: 500 }}>
-                        {hoveredPerturbed.maxSurvivedImpulseNs.toFixed(1)} N*s
+                        {hoveredPerturbed.maxSurvivedImpulseNs.toFixed(1)} N&middot;s
                       </span>
                     </div>
                   </>

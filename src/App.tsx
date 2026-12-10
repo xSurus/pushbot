@@ -10,6 +10,7 @@ import type {
   VelocityCommand,
 } from './types/sim';
 import { PushBotStage, type ShoveDragPreview } from './scene/PushBotStage';
+import type { StlLoadProgress } from './scene/robotBuilder';
 import { HeaderHud } from './ui/HeaderHud';
 import { ControlDock } from './ui/ControlDock';
 import { BasinSweepModal } from './ui/BasinSweepModal';
@@ -35,6 +36,8 @@ export const App: React.FC = () => {
   const stageRef = useRef<PushBotStage | null>(null);
 
   const [loading, setLoading] = useState(true);
+  const [loadingStage, setLoadingStage] = useState<'engine' | 'meshes'>('engine');
+  const [meshProgress, setMeshProgress] = useState<StlLoadProgress | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<SimSnapshot | null>(null);
   const [params, setParams] = useState<SimParams>(DEFAULT_PARAMS);
@@ -64,7 +67,7 @@ export const App: React.FC = () => {
   const ghostFallElapsedRef = useRef<number | null>(null);
   const [ghostFallElapsedSec, setGhostFallElapsedSec] = useState<number | null>(null);
 
-  // Survival Basin modal state
+  // Push survival map modal state
   const [basinOpen, setBasinOpen] = useState(false);
   const [basinRunning, setBasinRunning] = useState(false);
   const [basinProgress, setBasinProgress] = useState<BasinSweepProgress | null>(null);
@@ -72,6 +75,7 @@ export const App: React.FC = () => {
 
   const basinRunningRef = useRef(false);
   basinRunningRef.current = basinRunning;
+  const stepPromiseRef = useRef<Promise<void> | null>(null);
 
   const cubeTargetRef = useRef(cubeTarget);
   cubeTargetRef.current = cubeTarget;
@@ -177,18 +181,23 @@ export const App: React.FC = () => {
     const engine = engineRef.current;
     if (!engine || basinRunningRef.current) return;
 
+    basinRunningRef.current = true;
     setBasinOpen(true);
     setBasinRunning(true);
     setBasinProgress(null);
 
     try {
+      if (stepPromiseRef.current) {
+        await stepPromiseRef.current.catch(() => {});
+      }
       const res = await engine.runBasinSweep((prog) => {
         setBasinProgress(prog);
       });
       setBasinResult(res);
     } catch (err) {
-      console.error('Basin sweep failed:', err);
+      console.error('Push survival sweep failed:', err);
     } finally {
+      basinRunningRef.current = false;
       setBasinRunning(false);
     }
   }, []);
@@ -213,6 +222,7 @@ export const App: React.FC = () => {
 
     const boot = async () => {
       try {
+        setLoadingStage('engine');
         await engine.init();
         if (cancelled) return;
 
@@ -224,7 +234,12 @@ export const App: React.FC = () => {
         );
 
         const specs = engine.getGeomSpecs();
-        await stage.buildSceneFromSpecs(specs);
+        setLoadingStage('meshes');
+        await stage.buildSceneFromSpecs(specs, (progress) => {
+          if (!cancelled) {
+            setMeshProgress(progress);
+          }
+        });
         if (cancelled) return;
 
         const initialSnap = engine.getSnapshot();
@@ -252,13 +267,13 @@ export const App: React.FC = () => {
           if (stepping) return;
           stepping = true;
 
-          engine
+          const p = engine
             .stepFrame(dtSec)
             .then((snap) => {
               if (cancelled) return;
               stage.updateFromSnapshot(snap, dtSec);
 
-              // Record exact elapsed time when ghost twin falls after perturbation
+              // Record elapsed time when ghost twin falls after perturbation
               if (
                 snap.ghost?.active &&
                 snap.ghost.hasFallen &&
@@ -284,7 +299,11 @@ export const App: React.FC = () => {
             })
             .finally(() => {
               stepping = false;
+              if (stepPromiseRef.current === p) {
+                stepPromiseRef.current = null;
+              }
             });
+          stepPromiseRef.current = p;
         };
 
         rafId = requestAnimationFrame(loop);
@@ -491,8 +510,33 @@ export const App: React.FC = () => {
         <div className="status-overlay">
           <div className="spinner-ring" />
           <div className="status-label">
-            Loading Unitree G1 STL meshes, MuJoCo WASM, and ONNX RL policy...
+            {loadingStage === 'engine'
+              ? 'Loading MuJoCo WASM and ONNX policy...'
+              : meshProgress && meshProgress.totalFiles > 0
+                ? meshProgress.totalBytes > 0
+                  ? `Loading Unitree G1 meshes (${meshProgress.completedFiles}/${meshProgress.totalFiles} files, ${(meshProgress.loadedBytes / (1024 * 1024)).toFixed(1)} / ${(meshProgress.totalBytes / (1024 * 1024)).toFixed(1)} MB)`
+                  : `Loading Unitree G1 meshes (${meshProgress.completedFiles}/${meshProgress.totalFiles} files)`
+                : 'Loading Unitree G1 meshes...'}
           </div>
+          {loadingStage === 'meshes' && meshProgress && meshProgress.totalFiles > 0 && (
+            <div className="loading-progress-wrap">
+              <div className="progress-track">
+                <div
+                  className="progress-fill"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round(
+                        meshProgress.totalBytes > 0
+                          ? (meshProgress.loadedBytes / meshProgress.totalBytes) * 100
+                          : (meshProgress.completedFiles / meshProgress.totalFiles) * 100
+                      )
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
         </div>
       )}
 

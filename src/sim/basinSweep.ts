@@ -62,15 +62,20 @@ export function aggregateConditionSweep(
 }
 
 /**
- * Runs a deterministic polar perturbation gauntlet across `numAngles` push directions
- * and `impulsesNs` magnitudes comparing the real Unitree G1 RL policy under
- * Nominal Deployment vs. Perturbed / Sim-to-Real Gap Deployment.
+ * Runs a deterministic multi-angle x multi-impulse push survival grid across
+ * `numAngles` push directions and `impulsesNs` magnitudes comparing the Unitree G1
+ * RL policy under nominal vs. perturbed deployment conditions.
  */
 export async function executeBasinSweep(
   runTrial: SweepTrialRunner,
   nominalSpec: SweepConditionSpec,
   perturbedSpec: SweepConditionSpec,
-  options?: { numAngles?: number; impulsesNs?: number[] },
+  options?: {
+    numAngles?: number;
+    impulsesNs?: number[];
+    phasesPerCell?: number;
+    evalWindowSec?: number;
+  },
   onProgress?: (progress: BasinSweepProgress) => void
 ): Promise<BasinSweepResult> {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -152,5 +157,7 @@ export async function executeBasinSweep(
       impulsesNs
     ),
     elapsedMs: t1 - t0,
+    phasesPerCell: options?.phasesPerCell ?? 4,
+    evalWindowSec: options?.evalWindowSec ?? 3.0,
   };
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ActionLatencyBuffer } from '../src/sim/latencyBuffer';
+import { COUNTERFACTUAL_PRESETS } from '../src/types/sim';
 
 describe('ActionLatencyBuffer', () => {
   it('returns the current action immediately when delaySteps is 0', () => {
@@ -38,5 +39,27 @@ describe('ActionLatencyBuffer', () => {
     buf.reset();
     const out = buf.pushAndRead(new Float32Array([1, 2]), 2);
     expect(Array.from(out)).toEqual([1, 2]);
+  });
+
+  it('matches latency_36ms and combined_gap preset delay to exact presetMs / 2 integer physics steps', () => {
+    for (const presetId of ['latency_36ms', 'combined_gap'] as const) {
+      const presetMs = COUNTERFACTUAL_PRESETS[presetId].controlLatencyMs;
+      const expectedSteps = presetMs / 2;
+      expect(Number.isInteger(expectedSteps)).toBe(true);
+      expect(expectedSteps).toBe(18);
+
+      const buf = new ActionLatencyBuffer(1, 64);
+      for (let step = 0; step <= expectedSteps; step++) {
+        const out = buf.pushAndRead(new Float32Array([step]), expectedSteps);
+        if (step < expectedSteps) {
+          expect(out[0]).toBe(0);
+        } else {
+          expect(out[0]).toBe(0);
+        }
+      }
+      // One more push: should read step 1 (delayed by exactly expectedSteps = 18)
+      const nextOut = buf.pushAndRead(new Float32Array([expectedSteps + 1]), expectedSteps);
+      expect(nextOut[0]).toBe(1);
+    }
   });
 });

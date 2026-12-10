@@ -19,10 +19,10 @@ const NOMINAL_SPEC: SweepConditionSpec = {
 
 const PERTURBED_SPEC: SweepConditionSpec = {
   id: 'perturbed_deployment',
-  label: 'Sim-to-Real Gap (35 ms, mu 0.45)',
-  shortLabel: 'Sim-to-Real Gap',
+  label: 'Combined perturbation (36 ms, mu 0.45, 0.8x torque, noise 0.03)',
+  shortLabel: 'Combined perturbation',
   conditions: {
-    controlLatencyMs: 35,
+    controlLatencyMs: 36,
     floorFriction: 0.45,
     actuatorStrength: 0.8,
     sensorNoiseStd: 0.03,

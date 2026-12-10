@@ -212,6 +212,11 @@ class SeededNormalRng {
   constructor(seed: number = 1337) {
     this.state = seed >>> 0;
   }
+  clone(): SeededNormalRng {
+    const copy = new SeededNormalRng(0);
+    copy.state = this.state;
+    return copy;
+  }
   nextUniform(): number {
     // Mulberry32
     let t = (this.state += 0x6d2b79f5);
@@ -311,13 +316,14 @@ export class PushBotEngine implements IPushBotEngine {
     actuatorStrength: 1.0,
     sensorNoiseStd: 0.0,
     velocityCommand: { vx: 0.0, vy: 0.0, vyaw: 0.0 },
-    counterfactualPreset: 'latency_35ms',
+    counterfactualPreset: 'latency_36ms',
     paused: false,
   };
 
   private accumulatorSec = 0;
   private lastInferenceMs = 0;
   private smoothedFps = 60;
+  private smoothedRealTimeFactor = 1.0;
   private pendingImpulseCheckNs = 0;
   private pendingImpulseTimerSec = 0;
   private maxImpulseSurvivedNs = 0;
@@ -662,12 +668,15 @@ export class PushBotEngine implements IPushBotEngine {
     this.extractContactsAndTorques(world);
   }
 
-  /** Snapshots the exact physics and recurrent policy state from primary into ghost. */
+  /** Snapshots the physics and recurrent policy state from primary into ghost. */
   private snapshotPrimaryToGhost(): void {
     const src = this.primary;
     const dst = this.ghost;
     dst.data.qpos.set(src.data.qpos);
     dst.data.qvel.set(src.data.qvel);
+    if (src.data.qacc_warmstart && dst.data.qacc_warmstart) {
+      dst.data.qacc_warmstart.set(src.data.qacc_warmstart);
+    }
     dst.data.ctrl.set(src.data.ctrl);
     dst.data.xfrc_applied.fill(0);
     dst.data.time = src.data.time;
@@ -701,6 +710,7 @@ export class PushBotEngine implements IPushBotEngine {
     this.ghostActive = false;
 
     this.accumulatorSec = 0;
+    this.smoothedRealTimeFactor = 1.0;
     this.pendingImpulseCheckNs = 0;
     this.pendingImpulseTimerSec = 0;
     this.maxImpulseSurvivedNs = 0;
@@ -1084,9 +1094,6 @@ export class PushBotEngine implements IPushBotEngine {
     recordInferenceMs: boolean,
     policyTarget: PolicyTarget = 'primary'
   ): Promise<void> {
-    // Apply this world's floor friction before stepping
-    this.model.geom_friction[this.floorGeomId * 3] = conditions.floorFriction;
-
     if (world.hasFallen) {
       // Disengage RL locomotion policy once fallen and apply gentle passive joint damping
       // so the fallen robot settles calmly on the studio floor with zero flailing or torque spikes.
@@ -1167,6 +1174,8 @@ export class PushBotEngine implements IPushBotEngine {
       for (let k = 0; k < 6; k++) xfrc[targetBase + k] = 0;
     }
 
+    // Apply this world's floor friction synchronously right before stepping
+    this.model.geom_friction[this.floorGeomId * 3] = conditions.floorFriction;
     this.mj.mj_step(this.model, world.data);
     world.substepCounter += 1;
 
@@ -1263,6 +1272,11 @@ export class PushBotEngine implements IPushBotEngine {
       steps += 1;
     }
 
+    const clamped = steps >= maxSubsteps && this.accumulatorSec >= PHYSICS_DT;
+    this.accumulatorSec = Math.min(this.accumulatorSec, PHYSICS_DT * maxSubsteps);
+    const instRtf = clamped ? Math.min(1.0, (steps * PHYSICS_DT) / clampedDt) : 1.0;
+    this.smoothedRealTimeFactor = this.smoothedRealTimeFactor * 0.85 + instRtf * 0.15;
+
     // Extract per-frame GRFs and joint torques once per visual frame
     this.extractContactsAndTorques(this.primary);
     if (this.ghostActive) {
@@ -1332,68 +1346,81 @@ export class PushBotEngine implements IPushBotEngine {
       rContact = false;
 
     const ncon = world.data.ncon ?? 0;
-    for (let i = 0; i < ncon; i++) {
-      const contact = world.data.contact.get(i);
-      const g1 = contact.geom1;
-      const g2 = contact.geom2;
-      if (g1 !== this.floorGeomId && g2 !== this.floorGeomId) continue;
+    const contacts = world.data.contact;
+    try {
+      for (let i = 0; i < ncon; i++) {
+        const contact = contacts.get(i);
+        try {
+          const g1 = contact.geom1;
+          const g2 = contact.geom2;
+          if (g1 !== this.floorGeomId && g2 !== this.floorGeomId) continue;
 
-      const otherGeom = g1 === this.floorGeomId ? g2 : g1;
-      const otherBody = this.model.geom_bodyid[otherGeom];
-      const isLeft = otherBody === this.leftFootBodyId;
-      const isRight = otherBody === this.rightFootBodyId;
-      if (!isLeft && !isRight) continue;
+          const otherGeom = g1 === this.floorGeomId ? g2 : g1;
+          const otherBody = this.model.geom_bodyid[otherGeom];
+          const isLeft = otherBody === this.leftFootBodyId;
+          const isRight = otherBody === this.rightFootBodyId;
+          if (!isLeft && !isRight) continue;
 
-      const sign = g1 === this.floorGeomId ? 1 : -1;
-      let fxMj = 0;
-      let fyMj = 0;
-      let fzMj = 0;
+          const sign = g1 === this.floorGeomId ? 1 : -1;
+          let fxMj = 0;
+          let fyMj = 0;
+          let fzMj = 0;
 
-      const efcAdr: number = contact.efc_address ?? -1;
-      const efcForce: Float64Array | undefined = world.data.efc_force;
-      const dim: number = contact.dim ?? 3;
-      const mu1: number = contact.friction?.[0] ?? this.params.floorFriction;
-      const mu2: number = contact.friction?.[1] ?? mu1;
+          const efcAdr: number = contact.efc_address ?? -1;
+          const efcForce: Float64Array | undefined = world.data.efc_force;
+          const dim: number = contact.dim ?? 3;
+          const mu1: number = contact.friction?.[0] ?? this.params.floorFriction;
+          const mu2: number = contact.friction?.[1] ?? mu1;
 
-      if (efcForce && efcAdr >= 0) {
-        let fn = 0;
-        let ft1 = 0;
-        let ft2 = 0;
-        if (this.model.opt?.cone === 1 || dim === 1) {
-          // Elliptic cone or frictionless contact
-          fn = (efcForce[efcAdr] ?? 0) * sign;
-          ft1 = dim >= 2 ? (efcForce[efcAdr + 1] ?? 0) * sign : 0;
-          ft2 = dim >= 3 ? (efcForce[efcAdr + 2] ?? 0) * sign : 0;
-        } else {
-          // Default MuJoCo pyramidal friction cone (exact mj_contactForce equivalence)
-          const f0 = efcForce[efcAdr] ?? 0;
-          const f1 = efcForce[efcAdr + 1] ?? 0;
-          const f2 = dim >= 3 ? (efcForce[efcAdr + 2] ?? 0) : 0;
-          const f3 = dim >= 3 ? (efcForce[efcAdr + 3] ?? 0) : 0;
-          fn = (f0 + f1 + f2 + f3) * sign;
-          ft1 = mu1 * (f0 - f1) * sign;
-          ft2 = mu2 * (f2 - f3) * sign;
-        }
-        const frame = contact.frame;
-        if (frame && frame.length >= 9) {
-          fxMj = fn * frame[0] + ft1 * frame[3] + ft2 * frame[6];
-          fyMj = fn * frame[1] + ft1 * frame[4] + ft2 * frame[7];
-          fzMj = fn * frame[2] + ft1 * frame[5] + ft2 * frame[8];
-        } else {
-          fzMj = Math.abs(fn);
+          if (efcForce && efcAdr >= 0) {
+            let fn = 0;
+            let ft1 = 0;
+            let ft2 = 0;
+            if (this.model.opt?.cone === 1 || dim === 1) {
+              // Elliptic cone or frictionless contact
+              fn = (efcForce[efcAdr] ?? 0) * sign;
+              ft1 = dim >= 2 ? (efcForce[efcAdr + 1] ?? 0) * sign : 0;
+              ft2 = dim >= 3 ? (efcForce[efcAdr + 2] ?? 0) * sign : 0;
+            } else {
+              // Default MuJoCo pyramidal friction cone (exact mj_contactForce equivalence)
+              const f0 = efcForce[efcAdr] ?? 0;
+              const f1 = efcForce[efcAdr + 1] ?? 0;
+              const f2 = dim >= 3 ? (efcForce[efcAdr + 2] ?? 0) : 0;
+              const f3 = dim >= 3 ? (efcForce[efcAdr + 3] ?? 0) : 0;
+              fn = (f0 + f1 + f2 + f3) * sign;
+              ft1 = mu1 * (f0 - f1) * sign;
+              ft2 = mu2 * (f2 - f3) * sign;
+            }
+            const frame = contact.frame;
+            if (frame && frame.length >= 9) {
+              fxMj = fn * frame[0] + ft1 * frame[3] + ft2 * frame[6];
+              fyMj = fn * frame[1] + ft1 * frame[4] + ft2 * frame[7];
+              fzMj = fn * frame[2] + ft1 * frame[5] + ft2 * frame[8];
+            } else {
+              fzMj = Math.abs(fn);
+            }
+          }
+
+          if (isLeft) {
+            lContact = true;
+            lFx += fxMj;
+            lFy += fyMj;
+            lFz += fzMj;
+          } else {
+            rContact = true;
+            rFx += fxMj;
+            rFy += fyMj;
+            rFz += fzMj;
+          }
+        } finally {
+          if (typeof contact?.delete === 'function') {
+            contact.delete();
+          }
         }
       }
-
-      if (isLeft) {
-        lContact = true;
-        lFx += fxMj;
-        lFy += fyMj;
-        lFz += fzMj;
-      } else {
-        rContact = true;
-        rFx += fxMj;
-        rFy += fyMj;
-        rFz += fzMj;
+    } finally {
+      if (typeof contacts?.delete === 'function') {
+        contacts.delete();
       }
     }
 
@@ -1548,6 +1575,7 @@ export class PushBotEngine implements IPushBotEngine {
       simTime: this.primary.data.time,
       fps: this.smoothedFps,
       physicsHz: PHYSICS_HZ,
+      realTimeFactor: this.smoothedRealTimeFactor,
       policyHz: POLICY_HZ,
       inferenceMs: this.lastInferenceMs,
       backend: this.policyRunner.getBackend(),
@@ -1578,11 +1606,14 @@ export class PushBotEngine implements IPushBotEngine {
   }
 
   /**
-   * Deterministic Polar Survival Basin Sweep:
-   * Compares the real Unitree G1 RL policy under:
+   * Deterministic Push Survival Map Sweep:
+   * Compares the Unitree G1 RL policy under:
    *  1) Nominal Deployment (0 ms delay, mu = 1.0, 1.0x torque, 0 noise)
-   *  2) Perturbed / Sim-to-Real Gap Deployment (current slider settings, or if all nominal,
-   *     the combined_gap preset: 35 ms delay + 0.45 friction + 0.80x torque).
+   *  2) Perturbed Deployment (current slider settings, or if all nominal,
+   *     the combined_gap preset: 36 ms delay, mu 0.45, 0.80x torque, 0.03 noise).
+   * Each (angle, impulse) cell tests 4 evenly spaced push phases across one 0.8 s
+   * gait cycle (+0.0, +0.2, +0.4, +0.6 s) over a 3.0 s recovery window and requires
+   * all 4 phases to survive; each direction stops at the first failure.
    */
   async runBasinSweep(
     onProgress?: (progress: BasinSweepProgress) => void,
@@ -1643,38 +1674,140 @@ export class PushBotEngine implements IPushBotEngine {
     const savedCmd = { ...this.params.velocityCommand };
     this.params.velocityCommand = { vx: 0, vy: 0, vyaw: 0 };
 
+    // 4 evenly spaced push phases across one 0.8 s gait cycle (+0.0, +0.2, +0.4, +0.6 s)
+    // starting after a 0.30 s base settle (150, 250, 350, 450 steps at 500 Hz).
+    const phaseSettleSteps = [150, 250, 350, 450];
+    const evalWindowSec = 3.0;
+    const evalSteps = Math.round(evalWindowSec / PHYSICS_DT);
+
+    interface SettledPhaseSnapshot {
+      qpos: Float64Array;
+      qvel: Float64Array;
+      qaccWarmstart: Float64Array | null;
+      ctrl: Float64Array;
+      time: number;
+      lstmState: LstmState;
+      latencyBuffer: ActionLatencyBuffer;
+      lastAction: Float32Array;
+      targetDofPos: Float32Array;
+      substepCounter: number;
+      prevComMj: Vec3;
+      comVelMj: Vec3;
+      rng: SeededNormalRng;
+      hasFallen: boolean;
+    }
+
+    const capturePhaseSnapshot = (w: WorldState): SettledPhaseSnapshot => {
+      const buf = new ActionLatencyBuffer(POLICY_ACT_DIM, 36);
+      w.latencyBuffer.copyInto(buf);
+      return {
+        qpos: new Float64Array(w.data.qpos),
+        qvel: new Float64Array(w.data.qvel),
+        qaccWarmstart: w.data.qacc_warmstart ? new Float64Array(w.data.qacc_warmstart) : null,
+        ctrl: new Float64Array(w.data.ctrl),
+        time: w.data.time,
+        lstmState: cloneLstmState(w.lstmState),
+        latencyBuffer: buf,
+        lastAction: new Float32Array(w.lastAction),
+        targetDofPos: new Float32Array(w.targetDofPos),
+        substepCounter: w.substepCounter,
+        prevComMj: [...w.prevComMj],
+        comVelMj: [...w.comVelMj],
+        rng: w.rng.clone(),
+        hasFallen: w.hasFallen,
+      };
+    };
+
+    const restorePhaseSnapshot = (w: WorldState, snap: SettledPhaseSnapshot): void => {
+      w.data.qpos.set(snap.qpos);
+      w.data.qvel.set(snap.qvel);
+      if (snap.qaccWarmstart && w.data.qacc_warmstart) {
+        w.data.qacc_warmstart.set(snap.qaccWarmstart);
+      }
+      w.data.ctrl.set(snap.ctrl);
+      w.data.xfrc_applied.fill(0);
+      w.data.time = snap.time;
+      this.mj.mj_forward(this.model, w.data);
+
+      w.lstmState = cloneLstmState(snap.lstmState);
+      snap.latencyBuffer.copyInto(w.latencyBuffer);
+      w.lastAction.set(snap.lastAction);
+      w.targetDofPos.set(snap.targetDofPos);
+      w.substepCounter = snap.substepCounter;
+      w.prevComMj = [...snap.prevComMj];
+      w.comVelMj = [...snap.comVelMj];
+      w.rng = snap.rng.clone();
+      w.activeShove = null;
+      w.activeShoveBodyId = this.pelvisBodyId;
+      w.activeShoveForceMj = [0, 0, 0];
+      w.activeShoveTorqueMj = [0, 0, 0];
+      w.activeShoveHitOffsetMj = [0, 0, 0];
+      w.hasFallen = snap.hasFallen;
+      w.fallTimeSec = null;
+      w.fallTiltDeg = null;
+      w.torsoTiltDeg = 0;
+    };
+
+    const settledCache = new Map<string, SettledPhaseSnapshot[]>();
+    const getSettledPhases = async (
+      conditionId: string,
+      conditions: SweepConditions
+    ): Promise<SettledPhaseSnapshot[]> => {
+      const cached = settledCache.get(conditionId);
+      if (cached) return cached;
+
+      const phases: SettledPhaseSnapshot[] = [];
+      this.resetWorld(trialWorld, 999);
+      let currentStep = 0;
+      for (const targetStep of phaseSettleSteps) {
+        while (currentStep < targetStep) {
+          await this.stepWorldSubstep(trialWorld, conditions, false);
+          currentStep += 1;
+        }
+        phases.push(capturePhaseSnapshot(trialWorld));
+      }
+      settledCache.set(conditionId, phases);
+      return phases;
+    };
+
     try {
       const result = await executeBasinSweep(
-        async ({ conditions, angleDeg, impulseNs }) => {
-          this.resetWorld(trialWorld, 999);
-
-          // 0.30 s settle (150 steps at 500 Hz)
-          for (let s = 0; s < 150; s++) {
-            await this.stepWorldSubstep(trialWorld, conditions, false);
-          }
-
-          // Apply 0.10 s horizontal push pulse along angleDeg
+        async ({ conditionId, conditions, angleDeg, impulseNs }) => {
+          const phases = await getSettledPhases(conditionId, conditions);
           const rad = (angleDeg * Math.PI) / 180;
           const dur = 0.1;
           const forceMag = impulseNs / dur;
-          this.applyShoveToWorld(
-            trialWorld,
-            [Math.cos(rad) * forceMag, 0, Math.sin(rad) * forceMag],
-            dur
-          );
 
-          // Evaluate recovery over 1.30 s (650 steps at 500 Hz)
-          for (let s = 0; s < 650; s++) {
-            await this.stepWorldSubstep(trialWorld, conditions, false);
-            if (trialWorld.hasFallen) {
+          for (const phaseSnap of phases) {
+            if (phaseSnap.hasFallen) {
               return false;
             }
+            restorePhaseSnapshot(trialWorld, phaseSnap);
+
+            // Apply 0.10 s horizontal push pulse along angleDeg
+            this.applyShoveToWorld(
+              trialWorld,
+              [Math.cos(rad) * forceMag, 0, Math.sin(rad) * forceMag],
+              dur
+            );
+
+            // Evaluate recovery over 3.0 s (1500 steps at 500 Hz)
+            for (let s = 0; s < evalSteps; s++) {
+              await this.stepWorldSubstep(trialWorld, conditions, false);
+              if (trialWorld.hasFallen) {
+                return false;
+              }
+            }
           }
-          return !trialWorld.hasFallen;
+          return true;
         },
         nominalSpec,
         perturbedSpec,
-        options,
+        {
+          ...options,
+          phasesPerCell: phaseSettleSteps.length,
+          evalWindowSec,
+        },
         onProgress
       );
 
