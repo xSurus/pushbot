@@ -346,18 +346,19 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
 
               <div className="basin-legend">
                 <span className="basin-legend-item">
-                  <span className="legend-dot dr" />
+                  <span className="legend-dot nominal" />
                   {result.nominalDeployment.shortLabel}
                 </span>
                 <span className="basin-legend-item">
-                  <span className="legend-dot nominal" />
+                  <span className="legend-dot perturbed" />
                   {result.perturbedDeployment.shortLabel}
                 </span>
               </div>
 
               <p className="basin-caption">
                 Each cell requires survival across all 4 gait phases (+0.0, +0.2, +0.4, +0.6 s) over
-                a 3.0 s recovery window; stops at first failure per direction.
+                a 3.0 s recovery window; each direction stops at its first failure, and higher
+                impulses along that direction are counted as failures.
               </p>
             </div>
 
@@ -366,7 +367,7 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
                 <div className="basin-card-title">Survival summary</div>
                 <div className="basin-row">
                   <span className="basin-legend-item">
-                    <span className="legend-dot dr" />
+                    <span className="legend-dot nominal" />
                     {result.nominalDeployment.shortLabel}
                   </span>
                   <strong className="tabular" style={{ color: '#2563eb' }}>
@@ -376,7 +377,7 @@ export const BasinSweepModal: React.FC<BasinSweepModalProps> = ({
                 </div>
                 <div className="basin-row">
                   <span className="basin-legend-item">
-                    <span className="legend-dot nominal" />
+                    <span className="legend-dot perturbed" />
                     {result.perturbedDeployment.shortLabel}
                   </span>
                   <strong className="tabular" style={{ color: '#c85a17' }}>

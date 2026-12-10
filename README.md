@@ -6,17 +6,19 @@ Observations are 47-dim proprioception, identical to upstream `deploy_mujoco.py`
 
 ## Provenance
 
+Code: MIT. public/assets/g1/** and public/assets/g1_rl_locomotion.onnx: Unitree BSD-3-Clause (see public/assets/g1/LICENSE).
+
 The Unitree G1 model (`g1_12dof.xml`) and CAD meshes come from [`unitreerobotics/unitree_rl_gym`](https://github.com/unitreerobotics/unitree_rl_gym) under the BSD-3-Clause license (full license in [`public/assets/g1/LICENSE`](public/assets/g1/LICENSE)). The policy checkpoint `public/assets/g1_rl_locomotion.onnx` is exported from Unitree's `deploy/pre_train/g1/motion.pt` via [`scripts/export_real_g1_policy.py`](scripts/export_real_g1_policy.py), with numerical parity verified at max abs diff 2.38e-6 over 25 recurrent steps on random inputs.
 
 Meshes decimated from the upstream unitree_rl_gym STLs for web delivery.
 
 ## What it does
 
-PushBot runs two independent MuJoCo WASM `MjData` worlds and LSTM hidden states in lockstep. Whenever you shove the robot or throw a 2.5 kg calibration block, PushBot snapshots the state into a translucent counterfactual ghost twin under a selectable deployment perturbation (`+36 ms Control Latency`, `0.30x Ice Floor`, `0.60x Weak Actuators`, `High Sensor Noise`, or `Combined perturbation`) and compares it against the primary robot at default conditions.
+PushBot runs two independent MuJoCo WASM `MjData` worlds and LSTM hidden states in lockstep. Whenever you shove the robot or throw a 2.5 kg box, PushBot snapshots the state into a translucent counterfactual ghost twin under a selectable deployment perturbation (`+36 ms Control Latency`, `0.30x Ice Floor`, `0.60x Weak Actuators`, `High IMU / Joint Noise`, or `Combined perturbation`). The orange ghost differs from the primary in one setting: +36 ms action delay (18 physics steps), 0.30x floor friction, 0.60x torque, or sensor noise (or a combined perturbation).
 
 You can toggle a force and torque x-ray overlay to inspect 3D ground-reaction forces extracted from MuJoCo's pyramidal contact constraint forces (`efc_force`), per-joint torque utilization (`|tau_i| / tau_limit_i` across all 12 leg actuators), the LIPM instantaneous capture point (`xi = x_com + v_com / omega0`), the foot support polygon, and 60-frame 3D CoM and capture point trails.
 
-Click and drag directly on the Unitree G1 to apply calibrated 3D shoves, throw 2.5 kg calibration blocks at the torso or knees, steer locomotion velocity commands (`WASD` or sliders), and tune live control latency (0 to 60 ms), floor friction (0.2 to 1.5), actuator strength (0.5x to 1.0x), and sensor noise.
+Click and drag directly on the Unitree G1 to apply 3D shoves, throw 2.5 kg boxes at the torso or knees, steer locomotion velocity commands (`WASD` or sliders), and tune live control latency (0 to 60 ms), floor friction (0.2 to 1.5), actuator strength (0.5x to 1.0x), and sensor noise.
 
 The push survival map runs a deterministic 16-direction x 5-impulse survival grid comparing the Unitree G1 policy under nominal conditions (0 ms delay, mu = 1.0, 1.0x torque) against the current perturbed deployment conditions.
 

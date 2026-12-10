@@ -175,19 +175,23 @@ export class OnnxPolicyRunner {
 
     if (isRecurrent) {
       const otherInputs = inputNames.filter((n) => n !== obsInputName);
-      hInputName =
-        otherInputs.find((n) => n === 'h_in' || n.toLowerCase().includes('h')) ?? otherInputs[0];
-      cInputName =
-        otherInputs.find((n) => n !== hInputName && (n === 'c_in' || n.toLowerCase().includes('c'))) ??
-        otherInputs.find((n) => n !== hInputName);
+      const hInExact = new Set(['h_in', 'h', 'hidden_in', 'h0']);
+      const cInExact = new Set(['c_in', 'c', 'cell_in', 'c0']);
+      hInputName = otherInputs.find((n) => hInExact.has(n));
+      cInputName = otherInputs.find((n) => n !== hInputName && cInExact.has(n));
 
       const otherOutputs = outputNames.filter((n) => n !== actionOutputName);
-      hOutputName =
-        otherOutputs.find((n) => n === 'h_out' || n.toLowerCase().includes('h')) ?? otherOutputs[0];
-      cOutputName =
-        otherOutputs.find(
-          (n) => n !== hOutputName && (n === 'c_out' || n.toLowerCase().includes('c'))
-        ) ?? otherOutputs.find((n) => n !== hOutputName);
+      const hOutExact = new Set(['h_out', 'h', 'hidden_out', 'hn']);
+      const cOutExact = new Set(['c_out', 'c', 'cell_out', 'cn']);
+      hOutputName = otherOutputs.find((n) => hOutExact.has(n));
+      cOutputName = otherOutputs.find((n) => n !== hOutputName && cOutExact.has(n));
+
+      if (!hInputName || !cInputName || !hOutputName || !cOutputName) {
+        releaseSession(session);
+        throw new Error(
+          `Incompatible recurrent ONNX policy "${cleanLabel}": expected LSTM state inputs ('h_in'/'c_in' or 'h'/'c') and outputs ('h_out'/'c_out' or 'h'/'c'), got inputs [${inputNames.join(', ')}] and outputs [${outputNames.join(', ')}].`
+        );
+      }
     }
 
     // Dry-run validation probe to verify observation (47-dim) and action (12-dim) dimensions
@@ -229,17 +233,31 @@ export class OnnxPolicyRunner {
       }
 
       if (isRecurrent && hOutputName && cOutputName) {
-        const rawH = outputs[hOutputName]?.data;
-        const rawC = outputs[cOutputName]?.data;
+        const hTensor = outputs[hOutputName];
+        const cTensor = outputs[cOutputName];
+        const rawH = hTensor?.data;
+        const rawC = cTensor?.data;
+        const hDims = hTensor?.dims;
+        const cDims = cTensor?.dims;
+        const validStateShape = (dims?: readonly number[]): boolean =>
+          Boolean(
+            dims &&
+              dims.length === 3 &&
+              dims[0] === 1 &&
+              dims[1] === 1 &&
+              dims[2] === POLICY_LSTM_HIDDEN_DIM
+          );
         if (
           !(rawH instanceof Float32Array) ||
           rawH.length !== POLICY_LSTM_HIDDEN_DIM ||
           !(rawC instanceof Float32Array) ||
-          rawC.length !== POLICY_LSTM_HIDDEN_DIM
+          rawC.length !== POLICY_LSTM_HIDDEN_DIM ||
+          !validStateShape(hDims) ||
+          !validStateShape(cDims)
         ) {
           releaseSession(session);
           throw new Error(
-            `Incompatible recurrent ONNX policy "${cleanLabel}": expected LSTM hidden/cell state length ${POLICY_LSTM_HIDDEN_DIM} on outputs "${hOutputName}", "${cOutputName}".`
+            `Incompatible recurrent ONNX policy "${cleanLabel}": expected 3D LSTM hidden/cell state shape [1, 1, ${POLICY_LSTM_HIDDEN_DIM}] on outputs "${hOutputName}", "${cOutputName}".`
           );
         }
       }

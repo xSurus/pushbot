@@ -177,7 +177,7 @@ export const COUNTERFACTUAL_PRESETS: Record<CounterfactualPresetId, Counterfactu
     label: '+36 ms Control Latency',
     shortLabel: '+36 ms Delay',
     description:
-      'Ghost runs the same RL policy with a 36 ms action delay (18 physics steps), compared against the primary at default conditions.',
+      'The orange ghost differs from the primary in one setting: +36 ms action delay (18 physics steps).',
     controlLatencyMs: 36,
     floorFriction: 1.0,
     actuatorStrength: 1.0,
@@ -188,7 +188,7 @@ export const COUNTERFACTUAL_PRESETS: Record<CounterfactualPresetId, Counterfactu
     label: '0.30x Ice Floor',
     shortLabel: '0.30x Ice',
     description:
-      'Ghost steps on low-friction ice (mu = 0.30) under the same perturbation, compared against the primary at default conditions.',
+      'The orange ghost differs from the primary in one setting: 0.30x floor friction (mu = 0.30).',
     controlLatencyMs: 0,
     floorFriction: 0.3,
     actuatorStrength: 1.0,
@@ -199,7 +199,7 @@ export const COUNTERFACTUAL_PRESETS: Record<CounterfactualPresetId, Counterfactu
     label: '0.60x Weak Actuators',
     shortLabel: '0.60x Torque',
     description:
-      'Ghost scales the whole PD joint torque and torque cap by 0.60x under the same shove, compared against the primary at default conditions.',
+      'The orange ghost differs from the primary in one setting: 0.60x PD joint torque and torque cap.',
     controlLatencyMs: 0,
     floorFriction: 1.0,
     actuatorStrength: 0.6,
@@ -210,7 +210,7 @@ export const COUNTERFACTUAL_PRESETS: Record<CounterfactualPresetId, Counterfactu
     label: 'High IMU / Joint Noise',
     shortLabel: 'Sensor Noise',
     description:
-      'Ghost receives noisy proprioceptive observations (sigma = 0.12), compared against the primary at default conditions.',
+      'The orange ghost differs from the primary in one setting: noisy proprioceptive observations (sigma = 0.12).',
     controlLatencyMs: 0,
     floorFriction: 1.0,
     actuatorStrength: 1.0,

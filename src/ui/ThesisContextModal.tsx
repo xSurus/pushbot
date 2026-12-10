@@ -173,8 +173,7 @@ export const ThesisContextModal: React.FC<ThesisContextModalProps> = ({
                       <strong>Robot Model</strong>
                     </td>
                     <td>
-                      Official <code>unitree_rl_gym</code> Unitree G1 12-DOF MJCF with 27 CAD
-                      STL meshes.
+                      <code>unitree_rl_gym</code> Unitree G1 12-DOF MJCF with 27 CAD STL meshes.
                     </td>
                   </tr>
                   <tr>
@@ -213,9 +212,10 @@ export const ThesisContextModal: React.FC<ThesisContextModalProps> = ({
               <p className="thesis-copy">
                 When enabled, two independent MuJoCo WASM worlds step in lockstep from the
                 same pre-shove state (identical <code>qpos</code>, <code>qvel</code>, LSTM
-                memory, and external impulse). The ghost is compared against the primary robot
-                at default conditions so a single parameter change isolates deployment failure
-                modes in real time:
+                memory, and external impulse). The orange ghost differs from the primary in one
+                setting (+36 ms action delay, 0.30x floor friction, 0.60x torque, or sensor
+                noise) so a single parameter change isolates deployment failure modes in real
+                time:
               </p>
               <p className="thesis-copy">
                 Compare control latency delays, low-friction floors, weakened actuators, or a
@@ -349,7 +349,9 @@ export const ThesisContextModal: React.FC<ThesisContextModalProps> = ({
           <em>
             Built as an interactive disturbance visualization tool alongside ongoing
             humanoid RL research at ETH Zurich.
-          </em>
+          </em>{' '}
+          Unitree G1 model, meshes, and pretrained locomotion policy from{' '}
+          <code>unitree_rl_gym</code> under the Unitree BSD-3-Clause license.
         </p>
       </div>
     </div>

@@ -1317,7 +1317,10 @@ export class PushBotEngine implements IPushBotEngine {
 
   private extractContactsAndTorques(world: WorldState): void {
     // 1. Per-joint torques
-    const strength = this.params.actuatorStrength;
+    const strength =
+      world === this.ghost
+        ? COUNTERFACTUAL_PRESETS[this.params.counterfactualPreset].actuatorStrength
+        : this.params.actuatorStrength;
     for (let i = 0; i < POLICY_ACT_DIM; i++) {
       const tau = world.data.ctrl[i] ?? 0;
       const limitNm = ACTUATOR_JOINTS[i].limitNm * Math.max(0.1, strength);
