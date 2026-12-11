@@ -438,8 +438,13 @@ export interface IPushBotEngine {
   ): Promise<CustomPolicyInfo>;
   /** Restores the built-in Unitree G1 RL locomotion policy for the specified target (default: 'both'). */
   resetToDefaultPolicy(target?: PolicyTarget | 'both'): void;
-  /** Launches a physical 2.5 kg calibration block toward the robot's knees or torso. */
-  throwCube(target?: 'torso' | 'knees', speedMs?: number, spawnDist?: number): void;
+  /** Launches a physical 2.5 kg block toward the robot's knees or torso. */
+  throwCube(
+    target?: 'torso' | 'knees',
+    speedMs?: number,
+    spawnDist?: number,
+    slotOverride?: number
+  ): void;
   /** Updates desired locomotion velocity command [vx, vy, vyaw] in real time. */
   setVelocityCommand(vx: number, vy: number, vyaw: number): void;
   /** Updates live simulation parameters (latency, friction, actuator strength, noise, ghost preset, pause). */

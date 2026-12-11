@@ -1011,7 +1011,8 @@ export class PushBotEngine implements IPushBotEngine {
   throwCube(
     target: 'torso' | 'knees' = 'torso',
     speedMs: number = 6.8,
-    spawnDist: number = 2.1
+    spawnDist: number = 2.1,
+    slotOverride?: number
   ): void {
     if (!this.initialized || this.projectileQposAdrs.length === 0) return;
 
@@ -1020,8 +1021,11 @@ export class PushBotEngine implements IPushBotEngine {
       this.ghostActive = true;
     }
 
-    const slot = this.primary.nextProjectileSlot;
-    this.primary.nextProjectileSlot = (this.primary.nextProjectileSlot + 1) % NUM_PROJECTILES;
+    const slot =
+      slotOverride !== undefined
+        ? ((slotOverride % NUM_PROJECTILES) + NUM_PROJECTILES) % NUM_PROJECTILES
+        : this.primary.nextProjectileSlot;
+    this.primary.nextProjectileSlot = (slot + 1) % NUM_PROJECTILES;
 
     const pelvisMj: Vec3 = [
       this.primary.data.xpos[this.pelvisBodyId * 3],

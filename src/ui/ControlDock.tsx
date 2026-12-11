@@ -1,5 +1,16 @@
-import React from 'react';
-import { Activity, Box, Compass, Layers, Pause, Play, RotateCcw } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  Activity,
+  Box,
+  ChevronDown,
+  ChevronUp,
+  Compass,
+  Layers,
+  Pause,
+  Play,
+  RotateCcw,
+  Zap,
+} from 'lucide-react';
 import {
   COUNTERFACTUAL_PRESETS,
   POLICY_CATALOG,
@@ -22,16 +33,21 @@ interface ControlDockProps {
   onToggleXray: () => void;
   onCubeTargetChange: (target: 'torso' | 'knees') => void;
   onThrowCube: () => void;
+  onDemoPush: () => void;
   onReset: () => void;
   onTogglePause: () => void;
   onRunBasinSweep: () => void;
 }
 
-const GHOST_PRESET_OPTIONS: Array<{ id: CounterfactualPresetId; label: string }> = [
-  { id: 'off', label: 'Off' },
-  { id: 'latency_36ms', label: '+36 ms Latency' },
-  { id: 'ice_floor', label: '0.30x Ice Floor' },
-  { id: 'weak_actuators', label: '0.60x Weak Motors' },
+const GHOST_PRESET_OPTIONS: Array<{
+  id: CounterfactualPresetId;
+  label: string;
+  mobileLabel: string;
+}> = [
+  { id: 'off', label: 'Off', mobileLabel: 'Off' },
+  { id: 'latency_36ms', label: '+36 ms Latency', mobileLabel: '+36 ms' },
+  { id: 'ice_floor', label: '0.30x Ice Floor', mobileLabel: '0.30x Ice' },
+  { id: 'weak_actuators', label: '0.60x Weak Motors', mobileLabel: '0.60x' },
 ];
 
 function formatJointLabel(jointName: string): string {
@@ -70,10 +86,12 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   onToggleXray,
   onCubeTargetChange,
   onThrowCube,
+  onDemoPush,
   onReset,
   onTogglePause,
   onRunBasinSweep,
 }) => {
+  const [mobileExpanded, setMobileExpanded] = useState(false);
   const policyMeta = POLICY_CATALOG[params.policyId];
   const ghostMeta = COUNTERFACTUAL_PRESETS[params.counterfactualPreset];
   const { vx, vy, vyaw } = params.velocityCommand;
@@ -83,7 +101,46 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   };
 
   return (
-    <aside className="control-panel" aria-label="Simulation controls">
+    <aside
+      className={`control-panel ${mobileExpanded ? 'mobile-expanded' : 'mobile-collapsed'}`}
+      aria-label="Simulation controls"
+    >
+      {/* Mobile bottom-sheet quick bar (<= 600px) */}
+      <div className="mobile-sheet-bar">
+        <div className="mobile-preset-row" role="group" aria-label="Ghost twin presets">
+          {GHOST_PRESET_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              className={`preset-pill mobile-preset-btn ${params.counterfactualPreset === opt.id ? 'active ghost' : ''}`}
+              onClick={() => onParamsChange({ counterfactualPreset: opt.id })}
+            >
+              {opt.mobileLabel}
+            </button>
+          ))}
+        </div>
+        <div className="mobile-action-row">
+          <button type="button" className="btn btn-primary mobile-throw-btn" onClick={onThrowCube}>
+            <Box size={14} />
+            Throw Block
+          </button>
+          <button type="button" className="btn btn-demo-push" onClick={onDemoPush}>
+            <Zap size={13} />
+            Demo push
+          </button>
+          <button
+            type="button"
+            className="btn mobile-expand-btn"
+            onClick={() => setMobileExpanded((prev) => !prev)}
+            aria-expanded={mobileExpanded}
+            aria-label={mobileExpanded ? 'Collapse controls' : 'Expand controls'}
+          >
+            {mobileExpanded ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+          </button>
+        </div>
+      </div>
+
+      <div className="panel-sections-wrap">
       {/* Policy provenance */}
       <section className="panel-section">
         <div className="section-header">
@@ -351,6 +408,11 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             Throw Block <span className="btn-shortcut">(Space)</span>
           </button>
 
+          <button type="button" className="btn btn-demo-push" onClick={onDemoPush}>
+            <Zap size={13} />
+            Demo push <span className="btn-shortcut">(+36 ms)</span>
+          </button>
+
           <div className="action-grid">
             <button type="button" className="btn" onClick={onReset}>
               <RotateCcw size={13} />
@@ -374,6 +436,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
           </button>
         </div>
       </section>
+      </div>
     </aside>
   );
 };

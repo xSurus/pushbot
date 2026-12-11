@@ -17,7 +17,7 @@ const CX = SIZE / 2;
 const CY = SIZE / 2;
 const MAX_R = 132;
 const ZERO_RING_R = 22;
-const RING_LABEL_ANGLE_DEG = 225;
+const RING_LABEL_ANGLE_DEG = 200;
 
 function polarToXY(angleDeg: number, radius: number): [number, number] {
   // 0 deg = +X Forward (top), 90 deg = +Z Right (right)

@@ -186,6 +186,9 @@ export class PushBotStage {
   private isHoveringTorso = false;
 
   private latestTorsoPos = new THREE.Vector3(0, 0.78, 0);
+  private floorMesh!: THREE.Mesh;
+  private gridMesh!: THREE.Mesh;
+  private gridShader!: THREE.ShaderMaterial;
   private cameraLocked = false;
   private resizeObserver: ResizeObserver;
   private disposed = false;
@@ -349,6 +352,7 @@ export class PushBotStage {
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(64, 64), floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
+    this.floorMesh = floor;
     this.scene.add(floor);
 
     const gridShader = new THREE.ShaderMaterial({
@@ -358,6 +362,7 @@ export class PushBotStage {
         uColorMinor: { value: new THREE.Color(0xd5dbe3) },
         uColorMajor: { value: new THREE.Color(0xbac4d1) },
         uColorAxis: { value: new THREE.Color(0x94a3b8) },
+        uCenter: { value: new THREE.Vector2(0, 0) },
       },
       vertexShader: `
         varying vec3 vWorldPos;
@@ -372,6 +377,7 @@ export class PushBotStage {
         uniform vec3 uColorMinor;
         uniform vec3 uColorMajor;
         uniform vec3 uColorAxis;
+        uniform vec2 uCenter;
 
         float gridFactor(vec2 coord, float scale, float lineWidth) {
           vec2 p = coord / scale;
@@ -382,7 +388,7 @@ export class PushBotStage {
 
         void main() {
           vec2 xz = vWorldPos.xz;
-          float dist = length(xz);
+          float dist = length(xz - uCenter);
           float fade = exp(-dist * dist * 0.018);
 
           float minor = gridFactor(xz, 0.25, 0.95) * 0.38;
@@ -407,6 +413,8 @@ export class PushBotStage {
     const gridPlane = new THREE.Mesh(new THREE.PlaneGeometry(48, 48), gridShader);
     gridPlane.rotation.x = -Math.PI / 2;
     gridPlane.position.y = 0.0015;
+    this.gridShader = gridShader;
+    this.gridMesh = gridPlane;
     this.scene.add(gridPlane);
   }
 
@@ -851,9 +859,24 @@ export class PushBotStage {
 
     if (!this.cameraLocked) {
       const targetLerp = Math.min(1, dtSec * 3.5);
-      this.controls.target.x = THREE.MathUtils.lerp(this.controls.target.x, tx, targetLerp);
-      this.controls.target.z = THREE.MathUtils.lerp(this.controls.target.z, tz, targetLerp);
+      const prevX = this.controls.target.x;
+      const prevZ = this.controls.target.z;
+      const nextX = THREE.MathUtils.lerp(prevX, tx, targetLerp);
+      const nextZ = THREE.MathUtils.lerp(prevZ, tz, targetLerp);
+      const dx = nextX - prevX;
+      const dz = nextZ - prevZ;
+      this.controls.target.x = nextX;
+      this.controls.target.z = nextZ;
+      this.camera.position.x += dx;
+      this.camera.position.z += dz;
     }
+
+    // Re-center floor and grid on the robot snapped to a 1.0 m grid-cell multiple
+    const snapX = Math.round(tx);
+    const snapZ = Math.round(tz);
+    this.floorMesh.position.set(snapX, 0, snapZ);
+    this.gridMesh.position.set(snapX, 0.0015, snapZ);
+    this.gridShader.uniforms.uCenter.value.set(tx, tz);
 
     // 4. Update 3D floor telemetry (Support polygon, CoM, Capture Point)
     this.updateFloorTelemetry(snapshot.capturePoint, snapshot.hasFallen);
@@ -1454,6 +1477,8 @@ export class PushBotStage {
   private applyStudioViewOffset(width: number, height: number): void {
     if (!this.cameraLocked && width >= 960) {
       this.camera.setViewOffset(width, height, Math.round(width * 0.085), 0, width, height);
+    } else if (!this.cameraLocked && width <= 600) {
+      this.camera.setViewOffset(width, height, 0, Math.round(height * 0.14), width, height);
     } else {
       this.camera.clearViewOffset();
     }

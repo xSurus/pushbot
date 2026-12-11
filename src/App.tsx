@@ -165,6 +165,49 @@ export const App: React.FC = () => {
     engineRef.current?.throwCube(cubeTargetRef.current);
   }, [markPerturbationStart]);
 
+  const handleDemoPush = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine || basinRunningRef.current) return;
+
+    // Pause live loop while stepping the exact 0.7 s pre-throw settle from scripts/record_linkedin.mjs
+    capturePausedRef.current = true;
+    try {
+      if (stepPromiseRef.current) {
+        await stepPromiseRef.current.catch(() => {});
+      }
+      engine.reset();
+      const demoParams: Partial<SimParams> = {
+        controlLatencyMs: 0,
+        floorFriction: 1.0,
+        actuatorStrength: 1.0,
+        sensorNoiseStd: 0.0,
+        counterfactualPreset: 'latency_36ms',
+        paused: false,
+      };
+      engine.updateParams(demoParams);
+      engine.setVelocityCommand(0, 0, 0);
+      setParams((prev) => ({
+        ...prev,
+        ...demoParams,
+        velocityCommand: { vx: 0, vy: 0, vyaw: 0 },
+      }));
+      setCubeTarget('torso');
+
+      for (let i = 0; i < 42; i++) {
+        await engine.stepFrame(1 / 60);
+      }
+
+      // Exact Beat 1 take from scripts/record_linkedin.mjs: slot 3, 11.5 m/s, 3.62 m spawnDist
+      engine.throwCube('torso', 11.5, 3.62, 3);
+      markPerturbationStart();
+      const snap = engine.getSnapshot();
+      setSnapshot(snap);
+      stageRef.current?.updateFromSnapshot(snap, 1 / 60);
+    } finally {
+      capturePausedRef.current = false;
+    }
+  }, [markPerturbationStart]);
+
   const handleReset = useCallback(() => {
     perturbSimTimeRef.current = null;
     ghostFallElapsedRef.current = null;
@@ -501,6 +544,7 @@ export const App: React.FC = () => {
             onToggleXray={handleToggleXray}
             onCubeTargetChange={setCubeTarget}
             onThrowCube={handleThrowCube}
+            onDemoPush={handleDemoPush}
             onReset={handleReset}
             onTogglePause={handleTogglePause}
             onRunBasinSweep={handleRunBasinSweep}
